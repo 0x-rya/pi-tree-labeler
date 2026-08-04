@@ -97,6 +97,8 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 
 Automation is opt-in. When enabled, it runs after a configured number of settled user turns, when a new branch point appears, after `/tree` navigation, or after compaction. With `applyMode: "review"` or `"manual"`, background runs save proposals without opening an unsolicited modal. With `applyMode: "auto"`, safe labels are applied immediately.
 
+Each run operates on an immutable snapshot of the entries exposed when it started. New prompts, labels, bookkeeping entries, branch growth, and checkouts do not cancel it; newer entries are simply left for a later run. Only timeout, provider abort, or session shutdown/reload stops an in-flight request.
+
 A persistent footer status makes the controller visible:
 
 ```text

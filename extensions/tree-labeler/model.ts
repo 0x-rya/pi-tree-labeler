@@ -121,6 +121,11 @@ export async function generateProposals(
     timeoutController.abort();
   }, settings.timeoutMs);
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutController.signal]) : timeoutController.signal;
+  const abortedMessage = () => timedOut
+    ? "Tree labeling timed out."
+    : externalSignal?.aborted
+      ? "Tree labeling stopped because the Pi session ended or reloaded."
+      : "The provider aborted the tree-labeling request.";
   const tool = {
     name: "submit_tree_labels",
     description: "Submit sparse navigation labels for exact exposed tree entry IDs.",
@@ -139,7 +144,7 @@ export async function generateProposals(
   try {
     let response = await invoke([message]);
     if (response.stopReason === "error" || response.stopReason === "aborted") {
-      if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+      if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
       throw new Error(response.errorMessage || "Provider returned an error.");
     }
     let extracted = extractRawOutput(response);
@@ -151,7 +156,7 @@ export async function generateProposals(
       };
       response = await invoke([message, response, correction]);
       if (response.stopReason === "error" || response.stopReason === "aborted") {
-        if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+        if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
         throw new Error(response.errorMessage || "Provider returned an error during structured-output retry.");
       }
       extracted = extractRawOutput(response);
@@ -187,7 +192,7 @@ export async function generateProposals(
   } catch (error) {
     if (error instanceof LabelingAbortedError) throw error;
     if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-      throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+      throw new LabelingAbortedError(abortedMessage());
     }
     throw error;
   } finally {

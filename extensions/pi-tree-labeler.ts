@@ -267,7 +267,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
       lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
     })().catch((error: unknown) => {
       if (error instanceof LabelingAbortedError) {
-        lastOutcome = "cancelled when chat activity resumed";
+        lastOutcome = error.message;
         if (reason === "manual") notify(ctx, error.message, "info");
         return;
       }
@@ -289,21 +289,15 @@ export default function treeLabeler(pi: ExtensionAPI) {
   };
 
   const queueAutomaticRun = async (ctx: ExtensionContext, reason: Exclude<RunReason, "manual">) => {
-    if (inFlight) {
-      activeRunController?.abort();
-      await inFlight;
-    }
+    // Never cancel a valid snapshot run because new chat/tree activity arrived.
+    // Let it finish against the entries it was originally shown, then start at
+    // most one follow-up run for newer content.
+    const queuedEpoch = epoch;
+    const queuedSessionId = ctx.sessionManager.getSessionId();
+    if (inFlight) await inFlight;
+    if (inFlight || epoch !== queuedEpoch || ctx.sessionManager.getSessionId() !== queuedSessionId) return;
     await run(ctx, false, reason);
   };
-
-  pi.on("before_agent_start", () => {
-    // Label generation is background curation; the user's chat turn always wins.
-    activeRunController?.abort();
-  });
-
-  pi.on("session_before_tree", () => {
-    activeRunController?.abort();
-  });
 
   pi.on("session_compact", (event, ctx) => {
     const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
