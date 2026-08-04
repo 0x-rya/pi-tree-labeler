@@ -4,15 +4,15 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { LABEL_KINDS, type LabelProposal, type SerializedTree, type TreeLabelerSettings } from "./types.ts";
 
-const SubmitSchema = Type.Object({
+export const SubmitSchema = Type.Object({
   labels: Type.Array(Type.Object({
     entryId: Type.String(),
     label: Type.String(),
     kind: StringEnum(LABEL_KINDS),
-    rationale: Type.Optional(Type.String()),
-    confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-  })),
-});
+    rationale: Type.String(),
+    confidence: Type.Number({ minimum: 0, maximum: 1 }),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
 
 function resolveModel(ctx: ExtensionContext, reference: string): Model<Api> {
   if (reference === "current") {
