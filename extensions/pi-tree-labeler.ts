@@ -108,6 +108,42 @@ function formatHistory(runs: LabelRun[]): string {
   return runs.map((run) => `${run.id.slice(0, 8)}  ${run.createdAt}  ${run.status}  ${run.proposals.length} proposal(s)  ${run.model}`).join("\n");
 }
 
+interface ErrorGuidance {
+  code: string;
+  rootCause: string;
+  guidance: string[];
+}
+
+function classifyRunError(error: unknown): ErrorGuidance {
+  if (error instanceof LabelGenerationError) {
+    return {
+      code: error.details.code,
+      rootCause: error.details.rootCause,
+      guidance: error.details.guidance,
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  if (/api key|authenticate|authentication|credential|not configured/i.test(message)) {
+    return {
+      code: "model-authentication",
+      rootCause: "The configured label model is not currently authenticated or available.",
+      guidance: ["Open /tree-labels config and choose an authenticated model, or authenticate the configured provider, then retry."],
+    };
+  }
+  if (/maxInputChars|skeleton exceeds|above maxInput/i.test(message)) {
+    return {
+      code: "input-budget",
+      rootCause: "The serialized tree exceeded the configured input budget.",
+      guidance: ["In /tree-labels config, use balanced/branch exposure, lower Max nodes or Excerpt characters, or raise Max input characters."],
+    };
+  }
+  return {
+    code: "unexpected-extension-error",
+    rootCause: "The extension encountered an error it could not classify as a known configuration or model-output problem.",
+    guidance: ["Retry once. If it repeats, report the failed run ID together with the extension version and error message."],
+  };
+}
+
 interface FailedRunContext {
   settings: TreeLabelerSettings;
   sessionId: string;
@@ -119,6 +155,7 @@ interface FailedRunContext {
 
 async function persistFailedRun(reason: RunReason, error: unknown, context: FailedRunContext): Promise<LabelRun> {
   const generationError = error instanceof LabelGenerationError ? error : undefined;
+  const classification = classifyRunError(error);
   const message = error instanceof Error ? error.message : String(error);
   const run: LabelRun = {
     version: 1,
@@ -139,6 +176,9 @@ async function persistFailedRun(reason: RunReason, error: unknown, context: Fail
     diagnostic: {
       stage: generationError?.details.stage ?? "run",
       errorType: error instanceof Error ? error.name : typeof error,
+      code: classification.code,
+      rootCause: classification.rootCause,
+      guidance: classification.guidance,
       ...(generationError?.details.outputShape === undefined ? {} : { outputShape: generationError.details.outputShape }),
     },
     ...(context.settings.persistPayloads && generationError
@@ -288,10 +328,14 @@ export default function treeLabeler(pi: ExtensionAPI) {
         omittedNodes: serialized.omittedCount,
         proposals: current.safe,
         conflicts: current.conflicts,
+        ...(generated.warnings.length ? { warnings: generated.warnings } : {}),
         ...(settings.persistPayloads ? { prompt: generated.prompt, response: generated.raw } : {}),
       };
       if (!current.safe.length) runRecord.status = "discarded";
       await saveRun(runRecord);
+      if (generated.warnings.length) {
+        notify(ctx, `Tree labeling kept ${current.safe.length} valid proposal${current.safe.length === 1 ? "" : "s"} but found malformed output. ${generated.warnings.join(" ")}`, "warning");
+      }
       lastUserTurns = topologyState(ctx).userTurns;
       succeeded = true;
       if (!current.safe.length) {
@@ -325,7 +369,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      lastOutcome = `failed: ${message}`;
+      const classification = classifyRunError(error);
+      lastOutcome = `failed: ${classification.rootCause}`;
       let logSuffix = "";
       if (failedRunContext) {
         try {
@@ -335,7 +380,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
           logSuffix = ` Logging also failed: ${logError instanceof Error ? logError.message : String(logError)}.`;
         }
       }
-      notify(ctx, `Tree labeling failed: ${message}${message.endsWith(".") ? "" : "."}${logSuffix}`, "error");
+      const fix = classification.guidance[0] ? ` Fix: ${classification.guidance[0]}` : "";
+      notify(ctx, `Tree labeling failed: ${classification.rootCause} (${message})${fix}${logSuffix}`, "error");
     }).finally(async () => {
       const isCurrentRun = activeRunController === runController;
       if (isCurrentRun) {

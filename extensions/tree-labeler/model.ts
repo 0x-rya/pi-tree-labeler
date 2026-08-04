@@ -64,6 +64,7 @@ export function outputTokenOption(outputTokens: number | undefined): { maxTokens
 
 export interface GenerateResult {
   proposals: LabelProposal[];
+  warnings: string[];
   model: string;
   prompt: string;
   raw: unknown;
@@ -81,6 +82,9 @@ export class LabelGenerationError extends Error {
     message: string,
     readonly details: {
       stage: string;
+      code: string;
+      rootCause: string;
+      guidance: string[];
       model: string;
       prompt: string;
       raw?: unknown;
@@ -211,32 +215,96 @@ export async function generateProposals(
 
     const seen = new Set<string>();
     const proposals: LabelProposal[] = [];
-    for (const item of raw.labels.slice(0, settings.maxLabels)) {
-      if (!item || typeof item !== "object") throw new Error("A proposed label was not an object.");
-      const value = item as Record<string, unknown>;
-      if (typeof value.entryId !== "string" || !tree.exposedIds.has(value.entryId)) throw new Error(`Model returned unknown entry ID ${String(value.entryId)}.`);
-      if (seen.has(value.entryId)) throw new Error(`Model returned duplicate entry ID ${value.entryId}.`);
-      if (typeof value.label !== "string") throw new Error(`Label for ${value.entryId} was not text.`);
-      if (typeof value.kind !== "string" || !LABEL_KINDS.includes(value.kind as never)) throw new Error(`Invalid label kind for ${value.entryId}.`);
-      const label = normalizeLabel(value.label, settings.maxLabelChars);
-      if (!label) throw new Error(`Label for ${value.entryId} was empty.`);
-      seen.add(value.entryId);
-      proposals.push({
-        entryId: value.entryId,
-        label,
-        kind: value.kind as LabelProposal["kind"],
-        ...(typeof value.rationale === "string" && normalizeText(value.rationale) ? { rationale: normalizeText(value.rationale).slice(0, 240) } : {}),
-        ...(typeof value.confidence === "number" ? { confidence: Math.max(0, Math.min(1, value.confidence)) } : {}),
+    const warnings: string[] = [];
+    const candidates = raw.labels.slice(0, settings.maxLabels);
+    let incompleteTail = false;
+    for (let index = 0; index < candidates.length; index++) {
+      const item = candidates[index];
+      let issue: string | undefined;
+      let incomplete = false;
+      if (!item || typeof item !== "object") {
+        issue = "was not an object";
+        incomplete = true;
+      } else {
+        const value = item as Record<string, unknown>;
+        const entryId = typeof value.entryId === "string" ? value.entryId : undefined;
+        if (!entryId) {
+          issue = "had no text entryId";
+          incomplete = value.entryId === undefined;
+        }
+        else if (!tree.exposedIds.has(entryId)) issue = `referenced unknown entry ID ${entryId}`;
+        else if (seen.has(entryId)) issue = `duplicated entry ID ${entryId}`;
+        else if (typeof value.label !== "string") {
+          issue = `had a non-text label for ${entryId}`;
+          incomplete = value.label === undefined;
+        }
+        else if (!normalizeLabel(value.label, settings.maxLabelChars)) issue = `had an empty label for ${entryId}`;
+        else if (typeof value.kind !== "string" || !LABEL_KINDS.includes(value.kind as never)) {
+          issue = `had missing/invalid kind for ${entryId}`;
+          incomplete = value.kind === undefined;
+        }
+        else {
+          const label = normalizeLabel(value.label, settings.maxLabelChars);
+          seen.add(entryId);
+          proposals.push({
+            entryId,
+            label,
+            kind: value.kind as LabelProposal["kind"],
+            ...(typeof value.rationale === "string" && normalizeText(value.rationale) ? { rationale: normalizeText(value.rationale).slice(0, 240) } : {}),
+            ...(typeof value.confidence === "number" ? { confidence: Math.max(0, Math.min(1, value.confidence)) } : {}),
+          });
+        }
+      }
+      if (issue) {
+        incompleteTail ||= incomplete && index === candidates.length - 1;
+        warnings.push(`Skipped proposal ${index + 1}: ${issue}.`);
+      }
+    }
+
+    if (warnings.length && incompleteTail && settings.outputTokens !== undefined) {
+      warnings.push(`The final proposal appears truncated by outputTokens=${settings.outputTokens}. Set Output tokens to “Provider default — no extension cap”, reduce Max labels, or lower Thinking in /tree-labels config.`);
+    } else if (warnings.length) {
+      warnings.push("The model did not fully follow the structured-output contract. If this repeats with an uncapped output budget, try another model and report the failed run ID as an extension compatibility issue.");
+    }
+    if (!proposals.length && candidates.length > 0) {
+      const likelyTruncated = incompleteTail && settings.outputTokens !== undefined;
+      throw new LabelGenerationError("The model returned no usable label proposals.", {
+        stage: "validation",
+        code: likelyTruncated ? "output-truncated" : "invalid-model-output",
+        rootCause: likelyTruncated
+          ? `The structured response appears to have been cut off by outputTokens=${settings.outputTokens}.`
+          : "The model returned fields that do not satisfy the label schema.",
+        guidance: likelyTruncated
+          ? ["Open /tree-labels config, choose Output tokens, then select Provider default — no extension cap.", "Alternatively reduce Max labels or lower Thinking, then retry."]
+          : ["Retry once or select a different authenticated model in /tree-labels config.", "If it repeats with an uncapped budget, report the failed run ID and model as a compatibility issue."],
+        model: `${model.provider}/${model.id}`,
+        prompt,
+        raw,
+        outputShape: describeOutputShape(raw),
       });
     }
-    return { proposals, model: `${model.provider}/${model.id}`, prompt, raw };
+    return { proposals, warnings, model: `${model.provider}/${model.id}`, prompt, raw };
   } catch (error) {
     if (error instanceof LabelingAbortedError || error instanceof LabelGenerationError) throw error;
     if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       throw new LabelingAbortedError(abortedMessage());
     }
-    throw new LabelGenerationError(error instanceof Error ? error.message : String(error), {
+    const message = error instanceof Error ? error.message : String(error);
+    const schemaRejected = /invalid schema|additionalProperties|required.*supplied/i.test(message);
+    const missingStructuredOutput = stage.startsWith("structured-output");
+    throw new LabelGenerationError(message, {
       stage,
+      code: schemaRejected ? "provider-schema-rejected" : missingStructuredOutput ? "missing-structured-output" : "generation-failed",
+      rootCause: schemaRejected
+        ? "The provider rejected the extension's tool schema before generation."
+        : missingStructuredOutput
+          ? "The model did not return the required tool call or valid JSON, including after one corrective retry."
+          : "The model/provider request failed before usable labels could be validated.",
+      guidance: schemaRejected
+        ? ["Run /reload to ensure the latest extension version is active, then retry.", "If it still fails, report the failed run ID, provider, and model as an extension compatibility issue."]
+        : missingStructuredOutput
+          ? ["Try another authenticated model from /tree-labels config.", "If the same model repeatedly fails, report the failed run ID as a provider compatibility issue."]
+          : ["Check the failed run details and retry.", "If the error repeats and is not an authentication/configuration problem, report the failed run ID."],
       model: `${model.provider}/${model.id}`,
       prompt,
       ...(capturedRaw === undefined ? {} : { raw: capturedRaw, outputShape: describeOutputShape(capturedRaw) }),

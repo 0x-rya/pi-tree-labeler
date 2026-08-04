@@ -89,6 +89,10 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 
 Set `"outputTokens": null` to omit `maxTokens` from the labeling request and use the provider/model default. The config wizard calls this **Provider default — no extension cap**. Set an integer from 256–8000 to enforce an extension-level cap.
 
+### Actionable errors and partial output
+
+Known failures are classified by root cause and include a concrete next step: change the relevant config, authenticate/select a model, reload after schema changes, or report a compatibility issue with the failed run ID. If a response contains valid proposals followed by a malformed/truncated item, valid proposals are retained and the malformed item is skipped with guidance instead of failing the entire run. Failed-run logs store the same classification and guidance.
+
 ## Safety and ownership
 
 - Manual labels and manual clears are protected.
