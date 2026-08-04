@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import type { SessionTreeNode } from "@earendil-works/pi-coding-agent";
+import { buildSemanticTree, serializeTree } from "../extensions/tree-labeler/semantic-tree.ts";
+import { reconstructOwnership } from "../extensions/tree-labeler/ownership.ts";
+import { loadSettings } from "../extensions/tree-labeler/settings.ts";
+
+const at = new Date(0).toISOString();
+const user = (id: string, parentId: string | null, text: string, children: SessionTreeNode[] = []): SessionTreeNode => ({
+  entry: { type: "message", id, parentId, timestamp: at, message: { role: "user", content: text, timestamp: 0 } },
+  children,
+});
+
+describe("semantic tree", () => {
+  it("detects branch points, roots, and leaves", () => {
+    const left = user("left", "root", "approach A");
+    const right = user("right", "root", "approach B");
+    const roots = [user("root", null, "start", [left, right])];
+    const settings = { ...loadSettings(process.cwd(), false), includeToolNames: false };
+    const nodes = buildSemanticTree(roots, new Set(["root", "right"]), reconstructOwnership([]), settings);
+    expect(nodes.find((n) => n.id === "root")?.branchPoint).toBe(true);
+    expect(nodes.find((n) => n.id === "left")?.branchRoot).toBe(true);
+    expect(nodes.find((n) => n.id === "right")?.leaf).toBe(true);
+  });
+
+  it("handles very deep trees iteratively", () => {
+    let root = user("n11999", "n11998", "last");
+    for (let i = 11998; i >= 0; i--) root = user(`n${i}`, i ? `n${i - 1}` : null, `turn ${i}`, [root]);
+    const settings = { ...loadSettings(process.cwd(), false), maxNodes: 50 };
+    const nodes = buildSemanticTree([root], new Set(), reconstructOwnership([]), settings);
+    expect(nodes).toHaveLength(12000);
+  });
+
+  it("rewrites omitted parents to exposed ancestors", () => {
+    let root = user("n9", "n8", "last");
+    for (let i = 8; i >= 0; i--) root = user(`n${i}`, i ? `n${i - 1}` : null, `turn ${i}`, [root]);
+    const settings = { ...loadSettings(process.cwd(), false), maxNodes: 5, maxInputChars: 8000 };
+    const nodes = buildSemanticTree([root], new Set(["n9"]), reconstructOwnership([]), settings);
+    const serialized = serializeTree(nodes, settings);
+    for (const line of serialized.text.split("\n").filter((value) => /^n\d+ \|/.test(value))) {
+      const parent = line.split(" | ")[1];
+      expect(parent === "ROOT" || serialized.exposedIds.has(parent)).toBe(true);
+    }
+  });
+});

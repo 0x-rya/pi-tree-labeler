@@ -1,0 +1,35 @@
+{
+  "name": "pi-tree-labeler",
+  "version": "0.1.0",
+  "description": "LLM-curated navigation labels for Pi session trees",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi", "session-tree", "labels"],
+  "engines": { "node": ">=24" },
+  "files": ["extensions", "README.md"],
+  "pi": {
+    "extensions": ["./extensions/pi-tree-labeler.ts"]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": ">=0.83.0",
+    "@earendil-works/pi-ai": ">=0.83.0",
+    "@earendil-works/pi-coding-agent": ">=0.83.0",
+    "@earendil-works/pi-tui": ">=0.83.0",
+    "typebox": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "^0.83.0",
+    "@earendil-works/pi-ai": "^0.83.0",
+    "@earendil-works/pi-coding-agent": "^0.83.0",
+    "@earendil-works/pi-tui": "^0.83.0",
+    "@types/node": "^25.0.0",
+    "typebox": "^1.1.0",
+    "typescript": "^7.0.0",
+    "vitest": "^4.0.0"
+  }
+}
