@@ -8,7 +8,7 @@ import type {
 
 type LabelEntry = Extract<SessionEntry, { type: "label" }>;
 import { showConfig } from "./tree-labeler/config.ts";
-import { generateProposals } from "./tree-labeler/model.ts";
+import { generateProposals, LabelingAbortedError } from "./tree-labeler/model.ts";
 import { APPLY_ENTRY_TYPE, reconstructOwnership } from "./tree-labeler/ownership.ts";
 import { reviewProposals } from "./tree-labeler/review.ts";
 import { buildSemanticTree, serializeTree } from "./tree-labeler/semantic-tree.ts";
@@ -96,6 +96,7 @@ function formatHistory(runs: LabelRun[]): string {
 export default function treeLabeler(pi: ExtensionAPI) {
   let epoch = 0;
   let inFlight: Promise<void> | undefined;
+  let activeRunController: AbortController | undefined;
   let lastUserTurns = 0;
   let lastBranchPoints = 0;
   let compactDirty = false;
@@ -158,6 +159,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
   });
   pi.on("session_shutdown", (_event, ctx) => {
     epoch += 1;
+    activeRunController?.abort();
+    activeRunController = undefined;
     inFlight = undefined;
     compactDirty = false;
     runningReason = undefined;
@@ -170,6 +173,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
       return inFlight;
     }
     const startedEpoch = epoch;
+    const runController = new AbortController();
+    activeRunController = runController;
     runningReason = reason;
     updateStatus(ctx);
     let succeeded = false;
@@ -187,12 +192,14 @@ export default function treeLabeler(pi: ExtensionAPI) {
       const serialized = serializeTree(semantic, settings);
       const inputTreeDigest = hash(serialized.text);
       notify(ctx, `Curating ${serialized.nodeCount} tree entries…`);
-      const generated = await generateProposals(ctx, serialized, settings);
+      const generated = await generateProposals(ctx, serialized, settings, runController.signal);
+      if (runController.signal.aborted) throw new LabelingAbortedError();
       const currentOwnership = reconstructOwnership(ctx.sessionManager.getEntries());
       const currentActiveIds = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
       const currentSemantic = buildSemanticTree(ctx.sessionManager.getTree(), currentActiveIds, currentOwnership, settings);
       const currentTreeDigest = hash(serializeTree(currentSemantic, settings).text);
       if (epoch !== startedEpoch || ctx.sessionManager.getSessionId() !== inputSessionId || ctx.sessionManager.getLeafId() !== inputLeafId || currentTreeDigest !== inputTreeDigest) {
+        if (reason !== "manual") throw new LabelingAbortedError("Tree labeling was cancelled because the checked-out chat section changed.");
         throw new Error("Session tree changed while labels were being generated; discarded stale result.");
       }
       const current = splitConflicts(generated.proposals, ctx.sessionManager.getEntries());
@@ -242,25 +249,51 @@ export default function treeLabeler(pi: ExtensionAPI) {
       await applyLabels(pi, ctx, runRecord, selected);
       lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
     })().catch((error: unknown) => {
+      if (error instanceof LabelingAbortedError) {
+        lastOutcome = "cancelled when chat activity resumed";
+        if (reason === "manual") notify(ctx, error.message, "info");
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       lastOutcome = `failed: ${message}`;
       notify(ctx, `Tree labeling failed: ${message}`, "error");
     }).finally(async () => {
-      inFlight = undefined;
-      runningReason = undefined;
-      if (!succeeded && reason !== "manual") lastOutcome = `automatic run ${lastOutcome}`;
-      await refreshPending(ctx);
+      const isCurrentRun = activeRunController === runController;
+      if (isCurrentRun) {
+        activeRunController = undefined;
+        runningReason = undefined;
+      }
+      if (inFlight === work) inFlight = undefined;
+      if (!succeeded && reason !== "manual" && lastOutcome.startsWith("failed:")) lastOutcome = `automatic run ${lastOutcome}`;
+      if (isCurrentRun && epoch === startedEpoch) await refreshPending(ctx);
     });
     inFlight = work;
     return work;
   };
+
+  const queueAutomaticRun = async (ctx: ExtensionContext, reason: Exclude<RunReason, "manual">) => {
+    if (inFlight) {
+      activeRunController?.abort();
+      await inFlight;
+    }
+    await run(ctx, false, reason);
+  };
+
+  pi.on("before_agent_start", () => {
+    // Label generation is background curation; the user's chat turn always wins.
+    activeRunController?.abort();
+  });
+
+  pi.on("session_before_tree", () => {
+    activeRunController?.abort();
+  });
 
   pi.on("session_compact", (event, ctx) => {
     const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
     if (settings.automation.enabled && settings.automation.onCompaction) compactDirty = true;
     if (!event.willRetry && compactDirty) {
       compactDirty = false;
-      void run(ctx, false, "compaction");
+      void queueAutomaticRun(ctx, "compaction");
     } else {
       updateStatus(ctx);
     }
@@ -272,7 +305,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
     lastBranchPoints = state.branchPoints;
     syncSessionName(pi, ctx, state.settings);
     updateStatus(ctx);
-    if (state.settings.automation.enabled && state.settings.automation.onTreeNavigation) void run(ctx, false, "tree-navigation");
+    if (state.settings.automation.enabled && state.settings.automation.onTreeNavigation) void queueAutomaticRun(ctx, "tree-navigation");
   });
 
   pi.on("agent_settled", (_event, ctx) => {
@@ -292,7 +325,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
       lastBranchPoints = state.branchPoints;
       const reason: RunReason = newBranch ? "new-branch" : enoughTurns ? "turn-threshold" : "compaction";
       compactDirty = false;
-      void run(ctx, false, reason);
+      void queueAutomaticRun(ctx, reason);
     } else {
       updateStatus(ctx);
     }

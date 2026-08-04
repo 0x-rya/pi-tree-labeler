@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SubmitSchema } from "../extensions/tree-labeler/model.ts";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { parseJsonFallback, SubmitSchema } from "../extensions/tree-labeler/model.ts";
 
 describe("submit_tree_labels schema", () => {
   it("closes every object for OpenAI/Codex strict tool schemas", () => {
@@ -10,5 +11,12 @@ describe("submit_tree_labels schema", () => {
     };
     expect(labels.items.additionalProperties).toBe(false);
     expect(new Set(labels.items.required)).toEqual(new Set(Object.keys(labels.items.properties)));
+  });
+
+  it("accepts fenced JSON when a provider omits the tool call", () => {
+    const response = {
+      content: [{ type: "text", text: "```json\n{\"labels\":[]}\n```" }],
+    } as unknown as AssistantMessage;
+    expect(parseJsonFallback(response)).toEqual({ labels: [] });
   });
 });

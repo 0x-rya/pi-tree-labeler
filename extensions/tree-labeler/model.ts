@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { StringEnum, type Api, type Model, type ToolCall, type UserMessage } from "@earendil-works/pi-ai";
+import { StringEnum, type Api, type AssistantMessage, type Message, type Model, type ToolCall, type UserMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { LABEL_KINDS, type LabelProposal, type SerializedTree, type TreeLabelerSettings } from "./types.ts";
@@ -65,10 +65,47 @@ export interface GenerateResult {
   raw: unknown;
 }
 
+export class LabelingAbortedError extends Error {
+  constructor(message = "Tree labeling was cancelled.") {
+    super(message);
+    this.name = "LabelingAbortedError";
+  }
+}
+
+function responseText(response: AssistantMessage): string {
+  return response.content
+    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trim();
+}
+
+export function parseJsonFallback(response: AssistantMessage): { labels?: unknown } | undefined {
+  const text = responseText(response);
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+    return parsed && typeof parsed === "object" ? parsed as { labels?: unknown } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractRawOutput(response: AssistantMessage): { raw?: { labels?: unknown }; retry: boolean } {
+  const calls = response.content.filter((block): block is ToolCall => block.type === "toolCall" && block.name === "submit_tree_labels");
+  if (calls.length > 1) throw new Error(`Expected one submit_tree_labels call; received ${calls.length}.`);
+  if (calls.length === 1) return { raw: calls[0].arguments as { labels?: unknown }, retry: false };
+  const fallback = parseJsonFallback(response);
+  return fallback ? { raw: fallback, retry: false } : { retry: true };
+}
+
 export async function generateProposals(
   ctx: ExtensionContext,
   tree: SerializedTree,
   settings: TreeLabelerSettings,
+  externalSignal?: AbortSignal,
 ): Promise<GenerateResult> {
   const model = resolveModel(ctx, settings.model);
   const provider = ctx.modelRegistry.getProvider(model.provider);
@@ -77,29 +114,53 @@ export async function generateProposals(
   if (!auth.ok) throw new Error(auth.error);
   const prompt = buildPrompt(tree, settings);
   const message: UserMessage = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), settings.timeoutMs);
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, settings.timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutController.signal]) : timeoutController.signal;
+  const tool = {
+    name: "submit_tree_labels",
+    description: "Submit sparse navigation labels for exact exposed tree entry IDs.",
+    parameters: SubmitSchema,
+    constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
+  };
+  const invoke = (messages: Message[]) => provider.streamSimple(model, { messages, tools: [tool] }, {
+    maxTokens: settings.outputTokens,
+    ...(settings.thinkingLevel === "off" ? {} : { reasoning: settings.thinkingLevel as Exclude<ThinkingLevel, "off"> }),
+    apiKey: auth.apiKey,
+    headers: auth.headers,
+    env: auth.env,
+    signal,
+  }).result();
 
   try {
-    const response = await provider.streamSimple(model, { messages: [message], tools: [{
-      name: "submit_tree_labels",
-      description: "Submit sparse navigation labels for exact exposed tree entry IDs.",
-      parameters: SubmitSchema,
-      constrainedSampling: { type: "json_schema", strict: "prefer" },
-    }] }, {
-      maxTokens: settings.outputTokens,
-      ...(settings.thinkingLevel === "off" ? {} : { reasoning: settings.thinkingLevel as Exclude<ThinkingLevel, "off"> }),
-      apiKey: auth.apiKey,
-      headers: auth.headers,
-      env: auth.env,
-      signal: controller.signal,
-    }).result();
+    let response = await invoke([message]);
     if (response.stopReason === "error" || response.stopReason === "aborted") {
-      throw new Error(response.errorMessage || (response.stopReason === "aborted" ? "Label generation timed out or was cancelled." : "Provider returned an error."));
+      if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+      throw new Error(response.errorMessage || "Provider returned an error.");
     }
-    const calls = response.content.filter((block): block is ToolCall => block.type === "toolCall" && block.name === "submit_tree_labels");
-    if (calls.length !== 1) throw new Error(`Expected one submit_tree_labels call; received ${calls.length}.`);
-    const raw = calls[0].arguments as { labels?: unknown };
+    let extracted = extractRawOutput(response);
+    if (extracted.retry) {
+      const correction: UserMessage = {
+        role: "user",
+        content: [{ type: "text", text: "Your response did not call submit_tree_labels and did not contain its JSON object. Call submit_tree_labels exactly once now. Do not answer with prose." }],
+        timestamp: Date.now(),
+      };
+      response = await invoke([message, response, correction]);
+      if (response.stopReason === "error" || response.stopReason === "aborted") {
+        if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+        throw new Error(response.errorMessage || "Provider returned an error during structured-output retry.");
+      }
+      extracted = extractRawOutput(response);
+    }
+    if (!extracted.raw) {
+      const excerpt = normalizeText(responseText(response)).slice(0, 160);
+      throw new Error(`The label model did not call submit_tree_labels or return valid JSON after one retry${excerpt ? `: ${excerpt}` : "."}`);
+    }
+    const raw = extracted.raw;
     if (!Array.isArray(raw.labels)) throw new Error("Model output did not contain a labels array.");
 
     const seen = new Set<string>();
@@ -122,7 +183,13 @@ export async function generateProposals(
         ...(typeof value.confidence === "number" ? { confidence: Math.max(0, Math.min(1, value.confidence)) } : {}),
       });
     }
-    return { proposals, model: `${model.provider}/${model.id}`, prompt, raw: calls[0].arguments };
+    return { proposals, model: `${model.provider}/${model.id}`, prompt, raw };
+  } catch (error) {
+    if (error instanceof LabelingAbortedError) throw error;
+    if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      throw new LabelingAbortedError(timedOut ? "Tree labeling timed out." : "Tree labeling was cancelled because chat activity resumed.");
+    }
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
