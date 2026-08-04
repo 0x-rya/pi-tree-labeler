@@ -96,6 +96,8 @@ export class LabelGenerationError extends Error {
   }
 }
 
+const OUTPUT_SCHEMA_KEYS = new Set(["labels", "entryId", "label", "kind", "rationale", "confidence"]);
+
 export function describeOutputShape(value: unknown, depth = 0): unknown {
   if (value === null) return "null";
   if (Array.isArray(value)) {
@@ -104,7 +106,11 @@ export function describeOutputShape(value: unknown, depth = 0): unknown {
   }
   if (typeof value === "object") {
     if (depth >= 3) return "object";
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 30).map(([key, item]) => [key, describeOutputShape(item, depth + 1)]));
+    const properties = Object.entries(value as Record<string, unknown>).slice(0, 30).map(([key, item]) => ({
+      name: OUTPUT_SCHEMA_KEYS.has(key) ? key : "<unknown>",
+      shape: describeOutputShape(item, depth + 1),
+    }));
+    return { type: "object", propertyCount: Object.keys(value as Record<string, unknown>).length, properties };
   }
   return typeof value;
 }
@@ -158,11 +164,17 @@ export async function generateProposals(
     timeoutController.abort();
   }, settings.timeoutMs);
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutController.signal]) : timeoutController.signal;
-  const abortedMessage = () => timedOut
-    ? "Tree labeling timed out."
-    : externalSignal?.aborted
-      ? "Tree labeling stopped because the Pi session ended or reloaded."
-      : "The provider aborted the tree-labeling request.";
+  const cancelledMessage = "Tree labeling stopped because the Pi session ended or reloaded.";
+  const abortFailure = (code: "generation-timeout" | "provider-aborted", rootCause: string) => new LabelGenerationError(rootCause, {
+    stage: "provider-request",
+    code,
+    rootCause,
+    guidance: code === "generation-timeout"
+      ? ["Increase Timeout seconds in /tree-labels config or choose a faster model, then retry."]
+      : ["Retry once. If the provider repeatedly aborts, choose another authenticated model in /tree-labels config."],
+    model: `${model.provider}/${model.id}`,
+    prompt,
+  });
   const tool = {
     name: "submit_tree_labels",
     description: "Submit sparse navigation labels for exact exposed tree entry IDs.",
@@ -184,7 +196,9 @@ export async function generateProposals(
     let response = await invoke([message]);
     capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
     if (response.stopReason === "error" || response.stopReason === "aborted") {
-      if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
+      if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);
+      if (timedOut) throw abortFailure("generation-timeout", "The tree-labeling request exceeded its configured timeout.");
+      if (response.stopReason === "aborted") throw abortFailure("provider-aborted", "The provider aborted the tree-labeling request.");
       throw new Error(response.errorMessage || "Provider returned an error.");
     }
     stage = "structured-output";
@@ -199,14 +213,15 @@ export async function generateProposals(
       response = await invoke([message, response, correction]);
       capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
       if (response.stopReason === "error" || response.stopReason === "aborted") {
-        if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
+        if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);
+        if (timedOut) throw abortFailure("generation-timeout", "The tree-labeling request exceeded its configured timeout.");
+        if (response.stopReason === "aborted") throw abortFailure("provider-aborted", "The provider aborted the tree-labeling request.");
         throw new Error(response.errorMessage || "Provider returned an error during structured-output retry.");
       }
       extracted = extractRawOutput(response);
     }
     if (!extracted.raw) {
-      const excerpt = normalizeText(responseText(response)).slice(0, 160);
-      throw new Error(`The label model did not call submit_tree_labels or return valid JSON after one retry${excerpt ? `: ${excerpt}` : "."}`);
+      throw new Error("The label model did not call submit_tree_labels or return valid JSON after one retry.");
     }
     const raw = extracted.raw;
     capturedRaw = raw;
@@ -232,8 +247,8 @@ export async function generateProposals(
           issue = "had no text entryId";
           incomplete = value.entryId === undefined;
         }
-        else if (!tree.exposedIds.has(entryId)) issue = `referenced unknown entry ID ${entryId}`;
-        else if (seen.has(entryId)) issue = `duplicated entry ID ${entryId}`;
+        else if (!tree.exposedIds.has(entryId)) issue = "referenced an entry ID that was not exposed";
+        else if (seen.has(entryId)) issue = "duplicated a previously proposed entry ID";
         else if (typeof value.label !== "string") {
           issue = `had a non-text label for ${entryId}`;
           incomplete = value.label === undefined;
@@ -286,8 +301,10 @@ export async function generateProposals(
     return { proposals, warnings, model: `${model.provider}/${model.id}`, prompt, raw };
   } catch (error) {
     if (error instanceof LabelingAbortedError || error instanceof LabelGenerationError) throw error;
+    if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);
+    if (timedOut) throw abortFailure("generation-timeout", "The tree-labeling request exceeded its configured timeout.");
     if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-      throw new LabelingAbortedError(abortedMessage());
+      throw abortFailure("provider-aborted", "The provider aborted the tree-labeling request.");
     }
     const message = error instanceof Error ? error.message : String(error);
     const schemaRejected = /invalid schema|additionalProperties|required.*supplied/i.test(message);

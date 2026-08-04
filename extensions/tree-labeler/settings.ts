@@ -64,13 +64,14 @@ function merge(globalValue: JsonObject, projectValue: JsonObject): JsonObject {
   return { ...globalValue, ...projectValue };
 }
 
-export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerSettings {
-  const manager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted });
-  const globalRoot = object(manager.getGlobalSettings());
-  const projectRoot = projectTrusted ? object(manager.getProjectSettings()) : {};
-  const raw = merge(object(globalRoot.treeLabeler), object(projectRoot.treeLabeler));
-  const automation = object(raw.automation);
-  const sessionNaming = object(raw.sessionNaming);
+export function resolveSettings(globalRootValue: unknown, projectRootValue: unknown = {}): TreeLabelerSettings {
+  const globalRoot = object(globalRootValue);
+  const projectRoot = object(projectRootValue);
+  const globalTreeLabeler = object(globalRoot.treeLabeler);
+  const projectTreeLabeler = object(projectRoot.treeLabeler);
+  const raw = merge(globalTreeLabeler, projectTreeLabeler);
+  const automation = merge(object(globalTreeLabeler.automation), object(projectTreeLabeler.automation));
+  const sessionNaming = merge(object(globalTreeLabeler.sessionNaming), object(projectTreeLabeler.sessionNaming));
 
   return {
     enabled: bool(raw.enabled, DEFAULTS.enabled),
@@ -101,4 +102,12 @@ export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerS
     includeToolNames: bool(raw.includeToolNames, DEFAULTS.includeToolNames),
     persistPayloads: bool(raw.persistPayloads, DEFAULTS.persistPayloads),
   };
+}
+
+export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerSettings {
+  const manager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted });
+  return resolveSettings(
+    manager.getGlobalSettings(),
+    projectTrusted ? manager.getProjectSettings() : {},
+  );
 }

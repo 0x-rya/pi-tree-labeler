@@ -15,7 +15,7 @@ function settingsPath(ctx: ExtensionCommandContext, scope: Scope): string {
   return scope === "global" ? path.join(getAgentDir(), "settings.json") : path.join(ctx.cwd, ".pi", "settings.json");
 }
 
-function serialize(settings: TreeLabelerSettings): JsonObject {
+export function serializeSettings(settings: TreeLabelerSettings): JsonObject {
   return {
     enabled: settings.enabled,
     model: settings.model,
@@ -49,7 +49,7 @@ async function readRoot(file: string): Promise<JsonObject> {
 async function writeScope(ctx: ExtensionCommandContext, scope: Scope, settings: TreeLabelerSettings | undefined): Promise<void> {
   const file = settingsPath(ctx, scope);
   const root = await readRoot(file);
-  if (settings) root.treeLabeler = serialize(settings);
+  if (settings) root.treeLabeler = serializeSettings(settings);
   else delete root.treeLabeler;
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
