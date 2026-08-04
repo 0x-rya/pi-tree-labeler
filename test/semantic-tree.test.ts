@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionTreeNode } from "@earendil-works/pi-coding-agent";
+import { semanticSnapshot } from "../extensions/pi-tree-labeler.ts";
 import { buildSemanticTree, serializeTree } from "../extensions/tree-labeler/semantic-tree.ts";
 import { reconstructOwnership } from "../extensions/tree-labeler/ownership.ts";
 import { loadSettings } from "../extensions/tree-labeler/settings.ts";
@@ -40,5 +41,23 @@ describe("semantic tree", () => {
       const parent = line.split(" | ")[1];
       expect(parent === "ROOT" || serialized.exposedIds.has(parent)).toBe(true);
     }
+  });
+
+  it("keeps proposals valid across bookkeeping and unrelated tree growth", () => {
+    const settings = loadSettings(process.cwd(), false);
+    const before = buildSemanticTree([user("root", null, "start")], new Set(["root"]), reconstructOwnership([]), settings);
+    const exposed = new Set(["root"]);
+    const after = [
+      { ...before[0], existingLabel: "new bookkeeping label", ownership: "manual" as const, childCount: 1, leaf: false },
+      { ...before[0], id: "new", parentId: "root", excerpt: "later unrelated growth", active: false },
+    ];
+    expect(semanticSnapshot(after, exposed)).toBe(semanticSnapshot(before, exposed));
+  });
+
+  it("invalidates proposals when exposed semantic content changes", () => {
+    const settings = loadSettings(process.cwd(), false);
+    const before = buildSemanticTree([user("root", null, "start")], new Set(["root"]), reconstructOwnership([]), settings);
+    const after = [{ ...before[0], excerpt: "changed content" }];
+    expect(semanticSnapshot(after, new Set(["root"]))).not.toBe(semanticSnapshot(before, new Set(["root"])));
   });
 });

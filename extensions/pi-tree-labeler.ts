@@ -16,12 +16,27 @@ import { syncSessionName } from "./tree-labeler/session-name.ts";
 import { loadSettings } from "./tree-labeler/settings.ts";
 import { latestPendingRun, loadRuns, saveRun } from "./tree-labeler/store.ts";
 import { showStatusPanel } from "./tree-labeler/status-ui.ts";
-import type { ApplyLedger, LabelProposal, LabelRun, ProposalConflict, TreeLabelerSettings } from "./tree-labeler/types.ts";
+import type { ApplyLedger, LabelProposal, LabelRun, ProposalConflict, SemanticNode, TreeLabelerSettings } from "./tree-labeler/types.ts";
 
 type RunReason = "manual" | "turn-threshold" | "new-branch" | "tree-navigation" | "compaction";
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+/**
+ * Fingerprint only immutable semantic content that was actually exposed to the
+ * labeler. Raw leaves and the complete tree are intentionally excluded because
+ * session names, labels, custom entries, and unrelated branch growth are
+ * append-only changes that do not invalidate proposals for existing entries.
+ */
+export function semanticSnapshot(nodes: SemanticNode[], exposedIds: Set<string>): string {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const snapshot = [...exposedIds].sort().map((id) => {
+    const node = byId.get(id);
+    return node ? [node.id, node.parentId, node.role, node.excerpt] : [id, "<missing>"];
+  });
+  return hash(JSON.stringify(snapshot));
 }
 
 function publicSettings(settings: TreeLabelerSettings): LabelRun["settings"] {
@@ -191,16 +206,18 @@ export default function treeLabeler(pi: ExtensionAPI) {
       if (!semantic.length) throw new Error("This session has no labelable conversation entries.");
       const serialized = serializeTree(semantic, settings);
       const inputTreeDigest = hash(serialized.text);
+      const inputSemanticSnapshot = semanticSnapshot(semantic, serialized.exposedIds);
       notify(ctx, `Curating ${serialized.nodeCount} tree entries…`);
       const generated = await generateProposals(ctx, serialized, settings, runController.signal);
       if (runController.signal.aborted) throw new LabelingAbortedError();
       const currentOwnership = reconstructOwnership(ctx.sessionManager.getEntries());
       const currentActiveIds = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
       const currentSemantic = buildSemanticTree(ctx.sessionManager.getTree(), currentActiveIds, currentOwnership, settings);
-      const currentTreeDigest = hash(serializeTree(currentSemantic, settings).text);
-      if (epoch !== startedEpoch || ctx.sessionManager.getSessionId() !== inputSessionId || ctx.sessionManager.getLeafId() !== inputLeafId || currentTreeDigest !== inputTreeDigest) {
-        if (reason !== "manual") throw new LabelingAbortedError("Tree labeling was cancelled because the checked-out chat section changed.");
-        throw new Error("Session tree changed while labels were being generated; discarded stale result.");
+      const sameSession = epoch === startedEpoch && ctx.sessionManager.getSessionId() === inputSessionId;
+      const sameExposedContent = semanticSnapshot(currentSemantic, serialized.exposedIds) === inputSemanticSnapshot;
+      if (!sameSession || !sameExposedContent) {
+        if (reason !== "manual") throw new LabelingAbortedError("Tree labeling was cancelled because its source entries changed.");
+        throw new Error("The conversation entries exposed to the labeler changed during generation; discarded stale result.");
       }
       const current = splitConflicts(generated.proposals, ctx.sessionManager.getEntries());
       const runRecord: LabelRun = {
