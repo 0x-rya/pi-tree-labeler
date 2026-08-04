@@ -19,6 +19,11 @@ export interface TreeLabelerSettings {
     onTreeNavigation: boolean;
     onCompaction: boolean;
   };
+  sessionNaming: {
+    enabled: boolean;
+    fallbackToMessage: boolean;
+    maxChars: number;
+  };
   maxNodes: number;
   excerptChars: number;
   maxInputChars: number;

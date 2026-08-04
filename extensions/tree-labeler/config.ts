@@ -24,6 +24,7 @@ function serialize(settings: TreeLabelerSettings): JsonObject {
     exposure: settings.exposure,
     applyMode: settings.applyMode,
     automation: { ...settings.automation },
+    sessionNaming: { ...settings.sessionNaming },
     maxNodes: settings.maxNodes,
     excerptChars: settings.excerptChars,
     maxInputChars: settings.maxInputChars,
@@ -115,6 +116,26 @@ async function editAutomation(ctx: ExtensionCommandContext, draft: TreeLabelerSe
   }
 }
 
+async function editSessionNaming(ctx: ExtensionCommandContext, draft: TreeLabelerSettings): Promise<void> {
+  while (true) {
+    const choices = [
+      `Enabled: ${bool(draft.sessionNaming.enabled)}`,
+      `Fallback to latest user message: ${bool(draft.sessionNaming.fallbackToMessage)}`,
+      `Maximum name characters: ${draft.sessionNaming.maxChars}`,
+      "Back",
+    ];
+    const selected = await ctx.ui.select("Checked-out section session naming", choices);
+    if (!selected || selected === "Back") return;
+    const index = choices.indexOf(selected);
+    if (index === 0) draft.sessionNaming.enabled = !draft.sessionNaming.enabled;
+    if (index === 1) draft.sessionNaming.fallbackToMessage = !draft.sessionNaming.fallbackToMessage;
+    if (index === 2) {
+      const value = await numberInput(ctx, "Maximum session-name characters", draft.sessionNaming.maxChars, 20, 120);
+      if (value !== undefined) draft.sessionNaming.maxChars = value;
+    }
+  }
+}
+
 export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: Scope): Promise<void> {
   if (!ctx.hasUI) {
     ctx.ui.notify("/tree-labels config requires TUI or RPC dialog support.", "warning");
@@ -142,6 +163,7 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
       `Exposure: ${draft.exposure}`,
       `Apply mode: ${draft.applyMode}`,
       `Automation… ${draft.automation.enabled ? "on" : "off"}`,
+      `Session naming… ${draft.sessionNaming.enabled ? "on" : "off"}`,
       `Max nodes: ${draft.maxNodes}`,
       `Excerpt characters: ${draft.excerptChars}`,
       `Max input characters: ${draft.maxInputChars}`,
@@ -171,20 +193,21 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
     else if (index === 4) { const value = await choose(ctx, "Tree exposure", ["balanced", "tree", "branch", "neighborhood"] as const, draft.exposure); if (value) draft.exposure = value; }
     else if (index === 5) { const value = await choose(ctx, "Apply mode", ["review", "auto", "manual"] as const, draft.applyMode); if (value) draft.applyMode = value; }
     else if (index === 6) await editAutomation(ctx, draft);
-    else if (index === 7) { const value = await numberInput(ctx, "Maximum exposed nodes", draft.maxNodes, 20, 2000); if (value !== undefined) draft.maxNodes = value; }
-    else if (index === 8) { const value = await numberInput(ctx, "Excerpt characters", draft.excerptChars, 80, 2000); if (value !== undefined) draft.excerptChars = value; }
-    else if (index === 9) { const value = await numberInput(ctx, "Maximum input characters", draft.maxInputChars, 8000, 300000); if (value !== undefined) draft.maxInputChars = value; }
-    else if (index === 10) { const value = await numberInput(ctx, "Maximum labels per run", draft.maxLabels, 1, 50); if (value !== undefined) draft.maxLabels = value; }
-    else if (index === 11) { const value = await numberInput(ctx, "Maximum label characters", draft.maxLabelChars, 12, 120); if (value !== undefined) draft.maxLabelChars = value; }
-    else if (index === 12) { const value = await numberInput(ctx, "Output token budget", draft.outputTokens, 256, 8000); if (value !== undefined) draft.outputTokens = value; }
-    else if (index === 13) { const value = await numberInput(ctx, "Timeout seconds", draft.timeoutMs / 1000, 5, 300); if (value !== undefined) draft.timeoutMs = value * 1000; }
-    else if (index === 14) draft.includeToolNames = !draft.includeToolNames;
-    else if (index === 15) draft.persistPayloads = !draft.persistPayloads;
-    else if (index === 16) {
+    else if (index === 7) await editSessionNaming(ctx, draft);
+    else if (index === 8) { const value = await numberInput(ctx, "Maximum exposed nodes", draft.maxNodes, 20, 2000); if (value !== undefined) draft.maxNodes = value; }
+    else if (index === 9) { const value = await numberInput(ctx, "Excerpt characters", draft.excerptChars, 80, 2000); if (value !== undefined) draft.excerptChars = value; }
+    else if (index === 10) { const value = await numberInput(ctx, "Maximum input characters", draft.maxInputChars, 8000, 300000); if (value !== undefined) draft.maxInputChars = value; }
+    else if (index === 11) { const value = await numberInput(ctx, "Maximum labels per run", draft.maxLabels, 1, 50); if (value !== undefined) draft.maxLabels = value; }
+    else if (index === 12) { const value = await numberInput(ctx, "Maximum label characters", draft.maxLabelChars, 12, 120); if (value !== undefined) draft.maxLabelChars = value; }
+    else if (index === 13) { const value = await numberInput(ctx, "Output token budget", draft.outputTokens, 256, 8000); if (value !== undefined) draft.outputTokens = value; }
+    else if (index === 14) { const value = await numberInput(ctx, "Timeout seconds", draft.timeoutMs / 1000, 5, 300); if (value !== undefined) draft.timeoutMs = value * 1000; }
+    else if (index === 15) draft.includeToolNames = !draft.includeToolNames;
+    else if (index === 16) draft.persistPayloads = !draft.persistPayloads;
+    else if (index === 17) {
       await writeScope(ctx, scope, draft);
       ctx.ui.notify(`Saved tree-labeler settings to ${settingsPath(ctx, scope)}.`, "info");
       return;
-    } else if (index === 17) {
+    } else if (index === 18) {
       const confirmed = await ctx.ui.confirm(`Reset ${scope} tree-labeler settings?`, "This removes the treeLabeler section from that settings file.");
       if (confirmed) {
         await writeScope(ctx, scope, undefined);

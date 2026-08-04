@@ -52,6 +52,11 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
       "onTreeNavigation": true,
       "onCompaction": true
     },
+    "sessionNaming": {
+      "enabled": true,
+      "fallbackToMessage": true,
+      "maxChars": 80
+    },
     "exposure": "balanced",
     "prompt": "Prefer labels that help me resume abandoned implementation paths.",
     "maxLabels": 12,
@@ -91,6 +96,10 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 ## Automation
 
 Automation is opt-in. When enabled, it runs after a configured number of settled user turns, when a new branch point appears, after `/tree` navigation, or after compaction. With `applyMode: "review"` or `"manual"`, background runs save proposals without opening an unsolicited modal. With `applyMode: "auto"`, safe labels are applied immediately.
+
+## Checked-out section naming
+
+Session naming is enabled by default. On session resume, `/tree` checkout, and label application, the session name becomes the nearest label on the active path. If that path has no label, it can fall back to the latest user message. Redundant names are not re-appended. Configure or disable this under **Session naming…** in `/tree-labels config`.
 
 ## Current scope
 

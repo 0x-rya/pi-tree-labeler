@@ -12,6 +12,7 @@ import { generateProposals } from "./tree-labeler/model.ts";
 import { APPLY_ENTRY_TYPE, reconstructOwnership } from "./tree-labeler/ownership.ts";
 import { reviewProposals } from "./tree-labeler/review.ts";
 import { buildSemanticTree, serializeTree } from "./tree-labeler/semantic-tree.ts";
+import { syncSessionName } from "./tree-labeler/session-name.ts";
 import { loadSettings } from "./tree-labeler/settings.ts";
 import { latestPendingRun, loadRuns, saveRun } from "./tree-labeler/store.ts";
 import type { ApplyLedger, LabelProposal, LabelRun, ProposalConflict, TreeLabelerSettings } from "./tree-labeler/types.ts";
@@ -79,6 +80,7 @@ async function applyLabels(
 
   run.status = "applied";
   run.applied = changes.map((change) => ({ entryId: change.targetId, label: change.label, labelEntryId: change.labelEntryId }));
+  syncSessionName(pi, ctx, loadSettings(ctx.cwd, ctx.isProjectTrusted()));
   await saveRun(run);
   notify(ctx, `Applied ${changes.length} tree label${changes.length === 1 ? "" : "s"}${conflicts.length ? `; skipped ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}` : ""}.`);
 }
@@ -111,6 +113,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
     lastUserTurns = state.userTurns;
     lastBranchPoints = state.branchPoints;
     compactDirty = false;
+    syncSessionName(pi, ctx, state.settings);
   });
   pi.on("session_shutdown", () => { epoch += 1; inFlight = undefined; compactDirty = false; });
 
@@ -202,6 +205,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
     const state = topologyState(ctx);
     lastUserTurns = state.userTurns;
     lastBranchPoints = state.branchPoints;
+    syncSessionName(pi, ctx, state.settings);
     if (state.settings.automation.enabled && state.settings.automation.onTreeNavigation) void run(ctx, false, "automatic");
   });
 
@@ -278,7 +282,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
         const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
         const ownership = reconstructOwnership(ctx.sessionManager.getEntries());
         const owned = [...ownership.latestLabelEntryByTarget.values()].filter((entry) => ownership.ownedLabelEntryIds.has(entry.id)).length;
-        notify(ctx, `Tree labeler: model=${settings.model}, exposure=${settings.exposure}, apply=${settings.applyMode}, owned=${owned}, manual-clears=${ownership.manuallyClearedTargets.size}.`);
+        notify(ctx, `Tree labeler: model=${settings.model}, exposure=${settings.exposure}, apply=${settings.applyMode}, session-naming=${settings.sessionNaming.enabled ? "on" : "off"}, owned=${owned}, manual-clears=${ownership.manuallyClearedTargets.size}.`);
         return;
       }
       notify(ctx, "Usage: /tree-labels [run [--apply] | review | apply-pending | discard | config [global|project] | status | history]", "warning");

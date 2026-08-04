@@ -22,6 +22,11 @@ const DEFAULTS: TreeLabelerSettings = {
     onTreeNavigation: true,
     onCompaction: true,
   },
+  sessionNaming: {
+    enabled: true,
+    fallbackToMessage: true,
+    maxChars: 80,
+  },
   maxNodes: 400,
   excerptChars: 420,
   maxInputChars: 48_000,
@@ -65,6 +70,7 @@ export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerS
   const projectRoot = projectTrusted ? object(manager.getProjectSettings()) : {};
   const raw = merge(object(globalRoot.treeLabeler), object(projectRoot.treeLabeler));
   const automation = object(raw.automation);
+  const sessionNaming = object(raw.sessionNaming);
 
   return {
     enabled: bool(raw.enabled, DEFAULTS.enabled),
@@ -79,6 +85,11 @@ export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerS
       onBranchCreated: bool(automation.onBranchCreated, DEFAULTS.automation.onBranchCreated),
       onTreeNavigation: bool(automation.onTreeNavigation, DEFAULTS.automation.onTreeNavigation),
       onCompaction: bool(automation.onCompaction, DEFAULTS.automation.onCompaction),
+    },
+    sessionNaming: {
+      enabled: bool(sessionNaming.enabled, DEFAULTS.sessionNaming.enabled),
+      fallbackToMessage: bool(sessionNaming.fallbackToMessage, DEFAULTS.sessionNaming.fallbackToMessage),
+      maxChars: integer(sessionNaming.maxChars, DEFAULTS.sessionNaming.maxChars, 20, 120),
     },
     maxNodes: integer(raw.maxNodes, DEFAULTS.maxNodes, 20, 2000),
     excerptChars: integer(raw.excerptChars, DEFAULTS.excerptChars, 80, 2000),
