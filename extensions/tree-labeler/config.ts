@@ -30,7 +30,7 @@ function serialize(settings: TreeLabelerSettings): JsonObject {
     maxInputChars: settings.maxInputChars,
     maxLabels: settings.maxLabels,
     maxLabelChars: settings.maxLabelChars,
-    outputTokens: settings.outputTokens,
+    outputTokens: settings.outputTokens ?? null,
     timeoutSecs: settings.timeoutMs / 1000,
     includeToolNames: settings.includeToolNames,
     persistPayloads: settings.persistPayloads,
@@ -169,7 +169,7 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
       `Max input characters: ${draft.maxInputChars}`,
       `Max labels: ${draft.maxLabels}`,
       `Max label characters: ${draft.maxLabelChars}`,
-      `Output tokens: ${draft.outputTokens}`,
+      `Output tokens: ${draft.outputTokens ?? "provider default"}`,
       `Timeout seconds: ${draft.timeoutMs / 1000}`,
       `Include tool names: ${bool(draft.includeToolNames)}`,
       `Persist prompts/responses: ${bool(draft.persistPayloads)}`,
@@ -199,7 +199,18 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
     else if (index === 10) { const value = await numberInput(ctx, "Maximum input characters", draft.maxInputChars, 8000, 300000); if (value !== undefined) draft.maxInputChars = value; }
     else if (index === 11) { const value = await numberInput(ctx, "Maximum labels per run", draft.maxLabels, 1, 50); if (value !== undefined) draft.maxLabels = value; }
     else if (index === 12) { const value = await numberInput(ctx, "Maximum label characters", draft.maxLabelChars, 12, 120); if (value !== undefined) draft.maxLabelChars = value; }
-    else if (index === 13) { const value = await numberInput(ctx, "Output token budget", draft.outputTokens, 256, 8000); if (value !== undefined) draft.outputTokens = value; }
+    else if (index === 13) {
+      const action = await ctx.ui.select("Output token budget", [
+        `Provider default — no extension cap${draft.outputTokens === undefined ? "  ✓" : ""}`,
+        `Set custom budget${draft.outputTokens !== undefined ? ` — ${draft.outputTokens}  ✓` : ""}`,
+        "Cancel",
+      ]);
+      if (action?.startsWith("Provider default")) draft.outputTokens = undefined;
+      else if (action?.startsWith("Set custom")) {
+        const value = await numberInput(ctx, "Output token budget", draft.outputTokens ?? 1400, 256, 8000);
+        if (value !== undefined) draft.outputTokens = value;
+      }
+    }
     else if (index === 14) { const value = await numberInput(ctx, "Timeout seconds", draft.timeoutMs / 1000, 5, 300); if (value !== undefined) draft.timeoutMs = value * 1000; }
     else if (index === 15) draft.includeToolNames = !draft.includeToolNames;
     else if (index === 16) draft.persistPayloads = !draft.persistPayloads;

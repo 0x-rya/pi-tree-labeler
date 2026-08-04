@@ -64,7 +64,7 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
     "maxNodes": 400,
     "excerptChars": 420,
     "maxInputChars": 48000,
-    "outputTokens": 1400,
+    "outputTokens": null,
     "timeoutSecs": 30,
     "includeToolNames": true,
     "persistPayloads": false
@@ -84,6 +84,10 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 - `review` — show a checklist after generation (default).
 - `auto` — apply safe proposals immediately when a run is requested.
 - `manual` — save proposals for `/tree-labels review`.
+
+### Output token budget
+
+Set `"outputTokens": null` to omit `maxTokens` from the labeling request and use the provider/model default. The config wizard calls this **Provider default — no extension cap**. Set an integer from 256–8000 to enforce an extension-level cap.
 
 ## Safety and ownership
 

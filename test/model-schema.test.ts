@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { describeOutputShape, parseJsonFallback, SubmitSchema } from "../extensions/tree-labeler/model.ts";
+import { describeOutputShape, outputTokenOption, parseJsonFallback, SubmitSchema } from "../extensions/tree-labeler/model.ts";
 
 describe("submit_tree_labels schema", () => {
   it("closes every object for OpenAI/Codex strict tool schemas", () => {
@@ -28,5 +28,10 @@ describe("submit_tree_labels schema", () => {
         items: [{ entryId: "string", label: "object" }],
       },
     });
+  });
+
+  it("can omit the output token cap entirely", () => {
+    expect(outputTokenOption(undefined)).toEqual({});
+    expect(outputTokenOption(1400)).toEqual({ maxTokens: 1400 });
   });
 });

@@ -29,7 +29,7 @@ export interface TreeLabelerSettings {
   maxInputChars: number;
   maxLabels: number;
   maxLabelChars: number;
-  outputTokens: number;
+  outputTokens: number | undefined;
   timeoutMs: number;
   includeToolNames: boolean;
   persistPayloads: boolean;

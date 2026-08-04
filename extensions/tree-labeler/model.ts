@@ -58,6 +58,10 @@ function normalizeLabel(value: string, maxChars: number): string {
   return normalizeText(value).replace(/^[`'\"]+|[`'\"]+$/g, "").slice(0, maxChars).trim();
 }
 
+export function outputTokenOption(outputTokens: number | undefined): { maxTokens?: number } {
+  return outputTokens === undefined ? {} : { maxTokens: outputTokens };
+}
+
 export interface GenerateResult {
   proposals: LabelProposal[];
   model: string;
@@ -162,7 +166,7 @@ export async function generateProposals(
     constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
   };
   const invoke = (messages: Message[]) => provider.streamSimple(model, { messages, tools: [tool] }, {
-    maxTokens: settings.outputTokens,
+    ...outputTokenOption(settings.outputTokens),
     ...(settings.thinkingLevel === "off" ? {} : { reasoning: settings.thinkingLevel as Exclude<ThinkingLevel, "off"> }),
     apiKey: auth.apiKey,
     headers: auth.headers,

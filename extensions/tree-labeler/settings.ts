@@ -96,7 +96,7 @@ export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerS
     maxInputChars: integer(raw.maxInputChars, DEFAULTS.maxInputChars, 8000, 300000),
     maxLabels: integer(raw.maxLabels, DEFAULTS.maxLabels, 1, 50),
     maxLabelChars: integer(raw.maxLabelChars, DEFAULTS.maxLabelChars, 12, 120),
-    outputTokens: integer(raw.outputTokens, DEFAULTS.outputTokens, 256, 8000),
+    outputTokens: raw.outputTokens === null ? undefined : integer(raw.outputTokens, DEFAULTS.outputTokens!, 256, 8000),
     timeoutMs: integer(raw.timeoutSecs, DEFAULTS.timeoutMs / 1000, 5, 300) * 1000,
     includeToolNames: bool(raw.includeToolNames, DEFAULTS.includeToolNames),
     persistPayloads: bool(raw.persistPayloads, DEFAULTS.persistPayloads),
