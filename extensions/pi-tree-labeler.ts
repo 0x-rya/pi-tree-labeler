@@ -15,7 +15,10 @@ import { buildSemanticTree, serializeTree } from "./tree-labeler/semantic-tree.t
 import { syncSessionName } from "./tree-labeler/session-name.ts";
 import { loadSettings } from "./tree-labeler/settings.ts";
 import { latestPendingRun, loadRuns, saveRun } from "./tree-labeler/store.ts";
+import { showStatusPanel } from "./tree-labeler/status-ui.ts";
 import type { ApplyLedger, LabelProposal, LabelRun, ProposalConflict, TreeLabelerSettings } from "./tree-labeler/types.ts";
+
+type RunReason = "manual" | "turn-threshold" | "new-branch" | "tree-navigation" | "compaction";
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -96,6 +99,9 @@ export default function treeLabeler(pi: ExtensionAPI) {
   let lastUserTurns = 0;
   let lastBranchPoints = 0;
   let compactDirty = false;
+  let pendingProposals = 0;
+  let runningReason: RunReason | undefined;
+  let lastOutcome = "not run in this session";
 
   const topologyState = (ctx: ExtensionContext) => {
     const entries = ctx.sessionManager.getEntries();
@@ -107,22 +113,66 @@ export default function treeLabeler(pi: ExtensionAPI) {
     return { userTurns, branchPoints, settings };
   };
 
+  const updateStatus = (ctx: ExtensionContext) => {
+    const state = topologyState(ctx);
+    let text: string;
+    if (runningReason) {
+      text = `tree-labels: running (${runningReason})`;
+    } else {
+      const pending = pendingProposals ? `${pendingProposals} pending · ` : "";
+      if (!state.settings.automation.enabled) text = `tree-labels: ${pending}manual`;
+      else {
+        const progress = Math.min(state.settings.automation.afterTurns, Math.max(0, state.userTurns - lastUserTurns));
+        const extra = [
+          state.settings.automation.onBranchCreated ? "branch" : "",
+          state.settings.automation.onTreeNavigation ? "tree" : "",
+          state.settings.automation.onCompaction ? "compact" : "",
+        ].filter(Boolean).join("/");
+        text = `tree-labels: ${pending}${progress}/${state.settings.automation.afterTurns} turns${extra ? ` +${extra}` : ""}`;
+      }
+    }
+    const color = runningReason ? "accent" : pendingProposals ? "warning" : "muted";
+    ctx.ui.setStatus("tree-labeler", ctx.ui.theme.fg(color, text));
+  };
+
+  const refreshPending = async (ctx: ExtensionContext) => {
+    const sessionId = ctx.sessionManager.getSessionId();
+    const runs = await loadRuns(sessionId, Number.MAX_SAFE_INTEGER);
+    if (ctx.sessionManager.getSessionId() !== sessionId) return;
+    pendingProposals = runs.filter((item) => item.status === "proposed").reduce((sum, item) => sum + item.proposals.length, 0);
+    updateStatus(ctx);
+  };
+
   pi.on("session_start", (_event, ctx) => {
     epoch += 1;
     const state = topologyState(ctx);
     lastUserTurns = state.userTurns;
     lastBranchPoints = state.branchPoints;
     compactDirty = false;
+    pendingProposals = 0;
+    runningReason = undefined;
+    lastOutcome = "not run in this session";
     syncSessionName(pi, ctx, state.settings);
+    updateStatus(ctx);
+    void refreshPending(ctx);
   });
-  pi.on("session_shutdown", () => { epoch += 1; inFlight = undefined; compactDirty = false; });
+  pi.on("session_shutdown", (_event, ctx) => {
+    epoch += 1;
+    inFlight = undefined;
+    compactDirty = false;
+    runningReason = undefined;
+    ctx.ui.setStatus("tree-labeler", undefined);
+  });
 
-  const run = async (ctx: ExtensionContext, forceApply: boolean, trigger: "manual" | "automatic" = "manual") => {
+  const run = async (ctx: ExtensionContext, forceApply: boolean, reason: RunReason = "manual") => {
     if (inFlight) {
-      notify(ctx, "A tree-label run is already in progress.", "warning");
+      notify(ctx, `A tree-label run is already in progress (${runningReason ?? "unknown trigger"}).`, "warning");
       return inFlight;
     }
     const startedEpoch = epoch;
+    runningReason = reason;
+    updateStatus(ctx);
+    let succeeded = false;
     const work = (async () => {
       if ("waitForIdle" in ctx) await (ctx as ExtensionCommandContext).waitForIdle();
       const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
@@ -152,7 +202,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
         sessionId: inputSessionId,
         createdAt: new Date().toISOString(),
         status: "proposed",
-        trigger,
+        trigger: reason === "manual" ? "manual" : "automatic",
         model: generated.model,
         settings: publicSettings(settings),
         treeDigest: inputTreeDigest,
@@ -165,29 +215,42 @@ export default function treeLabeler(pi: ExtensionAPI) {
       };
       if (!current.safe.length) runRecord.status = "discarded";
       await saveRun(runRecord);
+      lastUserTurns = topologyState(ctx).userTurns;
+      succeeded = true;
       if (!current.safe.length) {
+        lastOutcome = current.conflicts.length ? `no safe labels (${current.conflicts.length} conflicts)` : "no labels proposed";
         notify(ctx, current.conflicts.length ? `No safe labels proposed; ${current.conflicts.length} conflicted with manual state.` : "The curator found no worthwhile new labels.");
         return;
       }
 
       if (forceApply || settings.applyMode === "auto") {
         await applyLabels(pi, ctx, runRecord, current.safe);
+        lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
         return;
       }
-      if (settings.applyMode === "manual" || trigger === "automatic") {
+      if (settings.applyMode === "manual" || reason !== "manual") {
+        lastOutcome = `saved ${current.safe.length} pending proposals`;
         notify(ctx, `Saved ${current.safe.length} proposals. Run /tree-labels review to inspect them.`);
         return;
       }
       const selected = await reviewProposals(current.safe, ctx as ExtensionCommandContext);
       if (selected === undefined) {
+        lastOutcome = `saved ${current.safe.length} pending proposals`;
         notify(ctx, `Saved ${current.safe.length} pending proposals.`);
         return;
       }
       await applyLabels(pi, ctx, runRecord, selected);
+      lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
     })().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
+      lastOutcome = `failed: ${message}`;
       notify(ctx, `Tree labeling failed: ${message}`, "error");
-    }).finally(() => { inFlight = undefined; });
+    }).finally(async () => {
+      inFlight = undefined;
+      runningReason = undefined;
+      if (!succeeded && reason !== "manual") lastOutcome = `automatic run ${lastOutcome}`;
+      await refreshPending(ctx);
+    });
     inFlight = work;
     return work;
   };
@@ -197,7 +260,9 @@ export default function treeLabeler(pi: ExtensionAPI) {
     if (settings.automation.enabled && settings.automation.onCompaction) compactDirty = true;
     if (!event.willRetry && compactDirty) {
       compactDirty = false;
-      void run(ctx, false, "automatic");
+      void run(ctx, false, "compaction");
+    } else {
+      updateStatus(ctx);
     }
   });
 
@@ -206,7 +271,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
     lastUserTurns = state.userTurns;
     lastBranchPoints = state.branchPoints;
     syncSessionName(pi, ctx, state.settings);
-    if (state.settings.automation.enabled && state.settings.automation.onTreeNavigation) void run(ctx, false, "automatic");
+    updateStatus(ctx);
+    if (state.settings.automation.enabled && state.settings.automation.onTreeNavigation) void run(ctx, false, "tree-navigation");
   });
 
   pi.on("agent_settled", (_event, ctx) => {
@@ -215,6 +281,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
       lastUserTurns = state.userTurns;
       lastBranchPoints = state.branchPoints;
       compactDirty = false;
+      updateStatus(ctx);
       return;
     }
     const enoughTurns = state.userTurns - lastUserTurns >= state.settings.automation.afterTurns;
@@ -223,8 +290,11 @@ export default function treeLabeler(pi: ExtensionAPI) {
     if (shouldRun) {
       lastUserTurns = state.userTurns;
       lastBranchPoints = state.branchPoints;
+      const reason: RunReason = newBranch ? "new-branch" : enoughTurns ? "turn-threshold" : "compaction";
       compactDirty = false;
-      void run(ctx, false, "automatic");
+      void run(ctx, false, reason);
+    } else {
+      updateStatus(ctx);
     }
   });
 
@@ -246,11 +316,15 @@ export default function treeLabeler(pi: ExtensionAPI) {
         if (!safe.length) {
           pending.status = "discarded";
           await saveRun(pending);
+          await refreshPending(ctx);
           return notify(ctx, "No pending proposals remain safe to apply.", "warning");
         }
         const selected = await reviewProposals(safe, ctx);
-        if (selected !== undefined) await applyLabels(pi, ctx, pending, selected);
-        else if (ctx.mode !== "tui") notify(ctx, "Review UI requires TUI mode. Use /tree-labels apply-pending to apply all safe pending labels.", "warning");
+        if (selected !== undefined) {
+          await applyLabels(pi, ctx, pending, selected);
+          lastOutcome = `applied ${pending.applied?.length ?? 0} pending labels`;
+          await refreshPending(ctx);
+        } else if (ctx.mode !== "tui") notify(ctx, "Review UI requires TUI mode. Use /tree-labels apply-pending to apply all safe pending labels.", "warning");
         return;
       }
       if (command === "apply-pending") {
@@ -258,6 +332,8 @@ export default function treeLabeler(pi: ExtensionAPI) {
         const pending = await latestPendingRun(ctx.sessionManager.getSessionId());
         if (!pending) return notify(ctx, "No pending tree-label proposal.", "warning");
         await applyLabels(pi, ctx, pending, pending.proposals);
+        lastOutcome = `applied ${pending.applied?.length ?? 0} pending labels`;
+        await refreshPending(ctx);
         return;
       }
       if (command === "discard") {
@@ -265,11 +341,14 @@ export default function treeLabeler(pi: ExtensionAPI) {
         if (!pending) return notify(ctx, "No pending tree-label proposal.", "warning");
         pending.status = "discarded";
         await saveRun(pending);
+        lastOutcome = `discarded pending run ${pending.id.slice(0, 8)}`;
+        await refreshPending(ctx);
         notify(ctx, `Discarded pending run ${pending.id.slice(0, 8)}.`);
         return;
       }
       if (command === "config" || command === "config global" || command === "config project") {
         await showConfig(ctx, command === "config global" ? "global" : command === "config project" ? "project" : undefined);
+        updateStatus(ctx);
         return;
       }
       if (command === "history") {
@@ -279,10 +358,27 @@ export default function treeLabeler(pi: ExtensionAPI) {
         return;
       }
       if (command === "status") {
-        const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+        await refreshPending(ctx);
+        const state = topologyState(ctx);
         const ownership = reconstructOwnership(ctx.sessionManager.getEntries());
         const owned = [...ownership.latestLabelEntryByTarget.values()].filter((entry) => ownership.ownedLabelEntryIds.has(entry.id)).length;
-        notify(ctx, `Tree labeler: model=${settings.model}, exposure=${settings.exposure}, apply=${settings.applyMode}, session-naming=${settings.sessionNaming.enabled ? "on" : "off"}, owned=${owned}, manual-clears=${ownership.manuallyClearedTargets.size}.`);
+        const progress = Math.min(state.settings.automation.afterTurns, Math.max(0, state.userTurns - lastUserTurns));
+        const remaining = Math.max(0, state.settings.automation.afterTurns - progress);
+        const triggers = [
+          state.settings.automation.onBranchCreated ? "new branch" : "",
+          state.settings.automation.onTreeNavigation ? "/tree checkout" : "",
+          state.settings.automation.onCompaction ? "compaction" : "",
+        ].filter(Boolean);
+        await showStatusPanel(ctx, [
+          `Automation: ${state.settings.automation.enabled ? "enabled" : "disabled"}`,
+          `Current activity: ${runningReason ? `running (${runningReason})` : "idle"}`,
+          `Turn threshold: ${progress}/${state.settings.automation.afterTurns}${state.settings.automation.enabled ? ` — ${remaining} turn${remaining === 1 ? "" : "s"} remaining` : ""}`,
+          `Event triggers: ${triggers.length ? triggers.join(", ") : "none"}`,
+          `Pending proposals: ${pendingProposals}`,
+          `Last outcome: ${lastOutcome}`,
+          `Model: ${state.settings.model} · apply mode: ${state.settings.applyMode} · exposure: ${state.settings.exposure}`,
+          `Owned labels: ${owned} · protected manual clears: ${ownership.manuallyClearedTargets.size}`,
+        ]);
         return;
       }
       notify(ctx, "Usage: /tree-labels [run [--apply] | review | apply-pending | discard | config [global|project] | status | history]", "warning");

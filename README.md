@@ -26,7 +26,7 @@ pi -e C:/Users/ADMIN/pi-tree-labeler
 /tree-labels config       Configure every option interactively
 /tree-labels config global
 /tree-labels config project
-/tree-labels status       Show effective configuration and ownership counts
+/tree-labels status       Show automation countdown, activity, triggers, and pending work
 /tree-labels history      Show recent runs
 ```
 
@@ -96,6 +96,17 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 ## Automation
 
 Automation is opt-in. When enabled, it runs after a configured number of settled user turns, when a new branch point appears, after `/tree` navigation, or after compaction. With `applyMode: "review"` or `"manual"`, background runs save proposals without opening an unsolicited modal. With `applyMode: "auto"`, safe labels are applied immediately.
+
+A persistent footer status makes the controller visible:
+
+```text
+tree-labels: manual
+tree-labels: 2/5 turns +branch/tree/compact
+tree-labels: running (tree-navigation)
+tree-labels: 4 pending · 0/5 turns +branch/tree/compact
+```
+
+`/tree-labels status` opens a detailed panel showing whether automation is enabled, current activity and trigger, turn progress and turns remaining, event triggers, pending proposals, last outcome, model/apply/exposure settings, and ownership counts.
 
 ## Checked-out section naming
 
