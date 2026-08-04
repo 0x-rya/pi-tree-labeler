@@ -74,10 +74,12 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 
 ### Exposure modes
 
-- `balanced` — full semantic skeleton; richer excerpts around branches, labels, leaves, and the active path.
-- `tree` — excerpts for every exposed semantic node.
-- `branch` — current active path only.
-- `neighborhood` — currently aliases the balanced ranking, reserved for a narrower large-tree policy.
+All modes omit raw tool results, thinking blocks, images, and hidden custom messages.
+
+- `balanced` — sends the whole tree as a compact structural map, with richer excerpts for branch points, branch roots, endpoints, existing labels, and the checked-out path. Recommended default.
+- `tree` — sends the whole structural map and gives every exposed entry its full configured excerpt. Best context, highest token cost.
+- `branch` — sends only the currently checked-out root-to-leaf path. Cheapest and most private, but unable to understand or label abandoned sibling branches.
+- `neighborhood` — sends the whole tree as a compact map, but reserves rich excerpts for the checked-out path and its immediate sibling branch roots/endpoints. Useful for large trees.
 
 ### Apply modes
 

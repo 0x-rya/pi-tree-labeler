@@ -43,6 +43,19 @@ describe("semantic tree", () => {
     }
   });
 
+  it("keeps neighborhood detail narrower than balanced detail", () => {
+    const remoteLeaf = user("remote-leaf", "remote-mid", "x".repeat(300));
+    const remoteMid = user("remote-mid", "remote", "remote work", [remoteLeaf]);
+    const remote = user("remote", "root", "remote branch", [remoteMid]);
+    const active = user("active", "root", "active branch");
+    const roots = [user("root", null, "start", [active, remote])];
+    const base = { ...loadSettings(process.cwd(), false), excerptChars: 400, maxInputChars: 20000 };
+    const nodes = buildSemanticTree(roots, new Set(["root", "active"]), reconstructOwnership([]), base);
+    const balanced = serializeTree(nodes, { ...base, exposure: "balanced" }).text.split("\n").find((line) => line.startsWith("remote-leaf |"))!;
+    const neighborhood = serializeTree(nodes, { ...base, exposure: "neighborhood" }).text.split("\n").find((line) => line.startsWith("remote-leaf |"))!;
+    expect(balanced.length).toBeGreaterThan(neighborhood.length + 150);
+  });
+
   it("keeps proposals valid across bookkeeping and unrelated tree growth", () => {
     const settings = loadSettings(process.cwd(), false);
     const before = buildSemanticTree([user("root", null, "start")], new Set(["root"]), reconstructOwnership([]), settings);

@@ -128,12 +128,20 @@ export function serializeTree(nodes: SemanticNode[], settings: TreeLabelerSettin
     throw new Error(`The ${pool.length}-node tree skeleton exceeds maxInputChars=${settings.maxInputChars}. Lower maxNodes or use exposure \"branch\".`);
   }
 
+  const richExcerpt = (node: SemanticNode): boolean => {
+    if (settings.exposure === "tree" || settings.exposure === "branch") return true;
+    if (settings.exposure === "balanced") {
+      return node.active || node.branchRoot || node.branchPoint || node.leaf || Boolean(node.existingLabel);
+    }
+    const parent = node.parentId ? allById.get(node.parentId) : undefined;
+    return node.active || Boolean(node.existingLabel) || Boolean(parent?.active && (node.branchRoot || node.leaf));
+  };
+
   let remaining = settings.maxInputChars - fixedLength;
   const excerpts = new Map<string, string>();
   for (const node of [...pool].sort((a, b) => priority(b) - priority(a))) {
     if (remaining <= 2) break;
-    const rich = settings.exposure === "tree" || node.active || node.branchRoot || node.branchPoint || node.leaf || Boolean(node.existingLabel);
-    const wanted = rich ? node.excerpt : node.excerpt.slice(0, Math.min(100, settings.excerptChars));
+    const wanted = richExcerpt(node) ? node.excerpt : node.excerpt.slice(0, Math.min(100, settings.excerptChars));
     const clipped = wanted.slice(0, Math.max(0, remaining - 2));
     if (clipped) {
       const encoded = JSON.stringify(clipped);

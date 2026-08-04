@@ -78,6 +78,19 @@ async function numberInput(ctx: ExtensionCommandContext, title: string, current:
   return value;
 }
 
+async function chooseExposure(ctx: ExtensionCommandContext, current: TreeLabelerSettings["exposure"]): Promise<TreeLabelerSettings["exposure"] | undefined> {
+  const options: Array<{ value: TreeLabelerSettings["exposure"]; label: string }> = [
+    { value: "balanced", label: "balanced — whole-tree map; detail around all landmarks (recommended)" },
+    { value: "tree", label: "tree — maximum detail for every exposed entry; highest cost" },
+    { value: "branch", label: "branch — checked-out path only; cheapest and most private" },
+    { value: "neighborhood", label: "neighborhood — whole-tree map; detail near the checked-out path" },
+  ];
+  const labels = options.map((option) => `${option.label}${option.value === current ? "  ✓" : ""}`);
+  const selected = await ctx.ui.select("How much of the session tree should the labeler see?", labels);
+  if (!selected) return undefined;
+  return options[labels.indexOf(selected)]?.value;
+}
+
 async function chooseModel(ctx: ExtensionCommandContext, current: string): Promise<string | undefined> {
   const models = ctx.modelRegistry.getAvailable()
     .map((model) => `${model.provider}/${model.id}`)
@@ -160,7 +173,7 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
       `Model: ${draft.model}`,
       `Thinking: ${draft.thinkingLevel}`,
       `Prompt: ${short(draft.prompt.replace(/\s+/g, " "))}`,
-      `Exposure: ${draft.exposure}`,
+      `Exposure: ${draft.exposure} — ${draft.exposure === "balanced" ? "whole tree + landmark detail" : draft.exposure === "tree" ? "maximum detail" : draft.exposure === "branch" ? "checked-out path only" : "detail near checked-out path"}`,
       `Apply mode: ${draft.applyMode}`,
       `Automation… ${draft.automation.enabled ? "on" : "off"}`,
       `Session naming… ${draft.sessionNaming.enabled ? "on" : "off"}`,
@@ -190,7 +203,7 @@ export async function showConfig(ctx: ExtensionCommandContext, requestedScope?: 
         if (value?.trim()) draft.prompt = value.trim();
       } else if (action === "Restore default prompt") draft.prompt = DEFAULT_PROMPT;
     }
-    else if (index === 4) { const value = await choose(ctx, "Tree exposure", ["balanced", "tree", "branch", "neighborhood"] as const, draft.exposure); if (value) draft.exposure = value; }
+    else if (index === 4) { const value = await chooseExposure(ctx, draft.exposure); if (value) draft.exposure = value; }
     else if (index === 5) { const value = await choose(ctx, "Apply mode", ["review", "auto", "manual"] as const, draft.applyMode); if (value) draft.applyMode = value; }
     else if (index === 6) await editAutomation(ctx, draft);
     else if (index === 7) await editSessionNaming(ctx, draft);
