@@ -91,7 +91,7 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
 - Labels created by this extension are tracked through session-local audit entries and may be updated on later runs.
 - Uncertain ownership is treated as manual.
 - Thinking blocks, raw tool results, images, hidden custom messages, and cwd are not exposed. Common home-directory paths and credential patterns are redacted best-effort; conversation excerpts can still contain sensitive text.
-- Run metadata is stored under `~/.pi/agent/pi-tree-labeler/runs/`. Exact prompts and responses are stored only with `persistPayloads: true`.
+- Successful and failed run metadata is stored under `~/.pi/agent/pi-tree-labeler/runs/<session-id>/`. Failures always record the stage, error type, and a value-free output-shape diagnostic. Exact prompts and malformed/raw responses are stored only with `persistPayloads: true`.
 
 ## Automation
 

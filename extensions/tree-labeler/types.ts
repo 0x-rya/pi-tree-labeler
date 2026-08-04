@@ -86,6 +86,11 @@ export interface LabelRun {
   conflicts: ProposalConflict[];
   applied?: Array<{ entryId: string; label: string; labelEntryId: string }>;
   error?: string;
+  diagnostic?: {
+    stage: string;
+    errorType: string;
+    outputShape?: unknown;
+  };
   prompt?: string;
   response?: unknown;
 }

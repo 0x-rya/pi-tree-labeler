@@ -72,6 +72,35 @@ export class LabelingAbortedError extends Error {
   }
 }
 
+export class LabelGenerationError extends Error {
+  constructor(
+    message: string,
+    readonly details: {
+      stage: string;
+      model: string;
+      prompt: string;
+      raw?: unknown;
+      outputShape?: unknown;
+    },
+  ) {
+    super(message);
+    this.name = "LabelGenerationError";
+  }
+}
+
+export function describeOutputShape(value: unknown, depth = 0): unknown {
+  if (value === null) return "null";
+  if (Array.isArray(value)) {
+    if (depth >= 3) return `array(${value.length})`;
+    return { type: "array", length: value.length, items: value.slice(0, 20).map((item) => describeOutputShape(item, depth + 1)) };
+  }
+  if (typeof value === "object") {
+    if (depth >= 3) return "object";
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 30).map(([key, item]) => [key, describeOutputShape(item, depth + 1)]));
+  }
+  return typeof value;
+}
+
 function responseText(response: AssistantMessage): string {
   return response.content
     .filter((block): block is { type: "text"; text: string } => block.type === "text")
@@ -140,13 +169,17 @@ export async function generateProposals(
     env: auth.env,
     signal,
   }).result();
+  let stage = "provider-request";
+  let capturedRaw: unknown;
 
   try {
     let response = await invoke([message]);
+    capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
     if (response.stopReason === "error" || response.stopReason === "aborted") {
       if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
       throw new Error(response.errorMessage || "Provider returned an error.");
     }
+    stage = "structured-output";
     let extracted = extractRawOutput(response);
     if (extracted.retry) {
       const correction: UserMessage = {
@@ -154,7 +187,9 @@ export async function generateProposals(
         content: [{ type: "text", text: "Your response did not call submit_tree_labels and did not contain its JSON object. Call submit_tree_labels exactly once now. Do not answer with prose." }],
         timestamp: Date.now(),
       };
+      stage = "structured-output-retry";
       response = await invoke([message, response, correction]);
+      capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
       if (response.stopReason === "error" || response.stopReason === "aborted") {
         if (response.stopReason === "aborted" || signal.aborted) throw new LabelingAbortedError(abortedMessage());
         throw new Error(response.errorMessage || "Provider returned an error during structured-output retry.");
@@ -166,6 +201,8 @@ export async function generateProposals(
       throw new Error(`The label model did not call submit_tree_labels or return valid JSON after one retry${excerpt ? `: ${excerpt}` : "."}`);
     }
     const raw = extracted.raw;
+    capturedRaw = raw;
+    stage = "validation";
     if (!Array.isArray(raw.labels)) throw new Error("Model output did not contain a labels array.");
 
     const seen = new Set<string>();
@@ -190,11 +227,16 @@ export async function generateProposals(
     }
     return { proposals, model: `${model.provider}/${model.id}`, prompt, raw };
   } catch (error) {
-    if (error instanceof LabelingAbortedError) throw error;
+    if (error instanceof LabelingAbortedError || error instanceof LabelGenerationError) throw error;
     if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       throw new LabelingAbortedError(abortedMessage());
     }
-    throw error;
+    throw new LabelGenerationError(error instanceof Error ? error.message : String(error), {
+      stage,
+      model: `${model.provider}/${model.id}`,
+      prompt,
+      ...(capturedRaw === undefined ? {} : { raw: capturedRaw, outputShape: describeOutputShape(capturedRaw) }),
+    });
   } finally {
     clearTimeout(timeout);
   }

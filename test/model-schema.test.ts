@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { parseJsonFallback, SubmitSchema } from "../extensions/tree-labeler/model.ts";
+import { describeOutputShape, parseJsonFallback, SubmitSchema } from "../extensions/tree-labeler/model.ts";
 
 describe("submit_tree_labels schema", () => {
   it("closes every object for OpenAI/Codex strict tool schemas", () => {
@@ -18,5 +18,15 @@ describe("submit_tree_labels schema", () => {
       content: [{ type: "text", text: "```json\n{\"labels\":[]}\n```" }],
     } as unknown as AssistantMessage;
     expect(parseJsonFallback(response)).toEqual({ labels: [] });
+  });
+
+  it("records malformed output types without recording values", () => {
+    expect(describeOutputShape({ labels: [{ entryId: "secret", label: { text: "bad" } }] })).toEqual({
+      labels: {
+        type: "array",
+        length: 1,
+        items: [{ entryId: "string", label: "object" }],
+      },
+    });
   });
 });

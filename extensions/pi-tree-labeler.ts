@@ -8,7 +8,7 @@ import type {
 
 type LabelEntry = Extract<SessionEntry, { type: "label" }>;
 import { showConfig } from "./tree-labeler/config.ts";
-import { generateProposals, LabelingAbortedError } from "./tree-labeler/model.ts";
+import { generateProposals, LabelGenerationError, LabelingAbortedError } from "./tree-labeler/model.ts";
 import { APPLY_ENTRY_TYPE, reconstructOwnership } from "./tree-labeler/ownership.ts";
 import { reviewProposals } from "./tree-labeler/review.ts";
 import { buildSemanticTree, serializeTree } from "./tree-labeler/semantic-tree.ts";
@@ -108,6 +108,47 @@ function formatHistory(runs: LabelRun[]): string {
   return runs.map((run) => `${run.id.slice(0, 8)}  ${run.createdAt}  ${run.status}  ${run.proposals.length} proposal(s)  ${run.model}`).join("\n");
 }
 
+interface FailedRunContext {
+  settings: TreeLabelerSettings;
+  sessionId: string;
+  leafId: string | null;
+  treeDigest: string;
+  exposedNodes: number;
+  omittedNodes: number;
+}
+
+async function persistFailedRun(reason: RunReason, error: unknown, context: FailedRunContext): Promise<LabelRun> {
+  const generationError = error instanceof LabelGenerationError ? error : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  const run: LabelRun = {
+    version: 1,
+    id: randomUUID(),
+    sessionId: context.sessionId,
+    createdAt: new Date().toISOString(),
+    status: "failed",
+    trigger: reason === "manual" ? "manual" : "automatic",
+    model: generationError?.details.model ?? context.settings.model,
+    settings: publicSettings(context.settings),
+    treeDigest: context.treeDigest,
+    leafId: context.leafId,
+    exposedNodes: context.exposedNodes,
+    omittedNodes: context.omittedNodes,
+    proposals: [],
+    conflicts: [],
+    error: message,
+    diagnostic: {
+      stage: generationError?.details.stage ?? "run",
+      errorType: error instanceof Error ? error.name : typeof error,
+      ...(generationError?.details.outputShape === undefined ? {} : { outputShape: generationError.details.outputShape }),
+    },
+    ...(context.settings.persistPayloads && generationError
+      ? { prompt: generationError.details.prompt, response: generationError.details.raw }
+      : {}),
+  };
+  await saveRun(run);
+  return run;
+}
+
 export default function treeLabeler(pi: ExtensionAPI) {
   let epoch = 0;
   let inFlight: Promise<void> | undefined;
@@ -193,12 +234,21 @@ export default function treeLabeler(pi: ExtensionAPI) {
     runningReason = reason;
     updateStatus(ctx);
     let succeeded = false;
+    let failedRunContext: FailedRunContext | undefined;
     const work = (async () => {
       if ("waitForIdle" in ctx) await (ctx as ExtensionCommandContext).waitForIdle();
       const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
       if (!settings.enabled) throw new Error("treeLabeler.enabled is false.");
       const inputSessionId = ctx.sessionManager.getSessionId();
       const inputLeafId = ctx.sessionManager.getLeafId();
+      failedRunContext = {
+        settings,
+        sessionId: inputSessionId,
+        leafId: inputLeafId,
+        treeDigest: "",
+        exposedNodes: 0,
+        omittedNodes: 0,
+      };
       const entries = ctx.sessionManager.getEntries();
       const ownership = reconstructOwnership(entries);
       const activeIds = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
@@ -206,6 +256,9 @@ export default function treeLabeler(pi: ExtensionAPI) {
       if (!semantic.length) throw new Error("This session has no labelable conversation entries.");
       const serialized = serializeTree(semantic, settings);
       const inputTreeDigest = hash(serialized.text);
+      failedRunContext.treeDigest = inputTreeDigest;
+      failedRunContext.exposedNodes = serialized.nodeCount;
+      failedRunContext.omittedNodes = serialized.omittedCount;
       const inputSemanticSnapshot = semanticSnapshot(semantic, serialized.exposedIds);
       notify(ctx, `Curating ${serialized.nodeCount} tree entries…`);
       const generated = await generateProposals(ctx, serialized, settings, runController.signal);
@@ -265,7 +318,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
       }
       await applyLabels(pi, ctx, runRecord, selected);
       lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
-    })().catch((error: unknown) => {
+    })().catch(async (error: unknown) => {
       if (error instanceof LabelingAbortedError) {
         lastOutcome = error.message;
         if (reason === "manual") notify(ctx, error.message, "info");
@@ -273,7 +326,16 @@ export default function treeLabeler(pi: ExtensionAPI) {
       }
       const message = error instanceof Error ? error.message : String(error);
       lastOutcome = `failed: ${message}`;
-      notify(ctx, `Tree labeling failed: ${message}`, "error");
+      let logSuffix = "";
+      if (failedRunContext) {
+        try {
+          const failedRun = await persistFailedRun(reason, error, failedRunContext);
+          logSuffix = ` Failed run: ${failedRun.id.slice(0, 8)}.`;
+        } catch (logError) {
+          logSuffix = ` Logging also failed: ${logError instanceof Error ? logError.message : String(logError)}.`;
+        }
+      }
+      notify(ctx, `Tree labeling failed: ${message}${message.endsWith(".") ? "" : "."}${logSuffix}`, "error");
     }).finally(async () => {
       const isCurrentRun = activeRunController === runController;
       if (isCurrentRun) {
