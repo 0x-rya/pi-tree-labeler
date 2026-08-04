@@ -32,9 +32,6 @@ function resolveModel(ctx: ExtensionContext, reference: string): Model<Api> {
     throw new Error(matches.length ? `Model reference ${reference} is ambiguous.` : `Model ${reference} is not authenticated and available.`);
   }
   const model = matches[0];
-  if (ctx.scopedModels.length && !ctx.scopedModels.some((item) => item.model.provider === model.provider && item.model.id === model.id)) {
-    throw new Error(`Model ${model.provider}/${model.id} is outside this session's scoped models.`);
-  }
   return model;
 }
 

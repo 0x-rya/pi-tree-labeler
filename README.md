@@ -23,11 +23,16 @@ pi -e C:/Users/ADMIN/pi-tree-labeler
 /tree-labels review       Reopen the newest pending proposal
 /tree-labels apply-pending Apply all safe labels in the newest pending proposal
 /tree-labels discard      Discard the newest pending proposal
+/tree-labels config       Configure every option interactively
+/tree-labels config global
+/tree-labels config project
 /tree-labels status       Show effective configuration and ownership counts
 /tree-labels history      Show recent runs
 ```
 
 The default review UI uses **Up/Down**, **Space** to toggle proposals, **Enter** to apply, and **Escape** to leave the proposal pending.
+
+`/tree-labels config` provides an interactive editor for every setting below. Its model picker lists Pi's currently authenticated models plus `current`, which follows Pi's active model. Choose global or trusted project scope; `/tree-labels config global` and `/tree-labels config project` skip the scope prompt.
 
 ## Configuration
 

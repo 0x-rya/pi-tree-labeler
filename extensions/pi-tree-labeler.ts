@@ -7,6 +7,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 type LabelEntry = Extract<SessionEntry, { type: "label" }>;
+import { showConfig } from "./tree-labeler/config.ts";
 import { generateProposals } from "./tree-labeler/model.ts";
 import { APPLY_ENTRY_TYPE, reconstructOwnership } from "./tree-labeler/ownership.ts";
 import { reviewProposals } from "./tree-labeler/review.ts";
@@ -226,7 +227,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
   pi.registerCommand("tree-labels", {
     description: "Curate, review, and apply semantic labels for the Pi session tree",
     getArgumentCompletions(prefix) {
-      return ["run", "run --apply", "review", "apply-pending", "discard", "status", "history"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
+      return ["run", "run --apply", "review", "apply-pending", "discard", "status", "history", "config", "config global", "config project"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
     },
     handler: async (args, ctx) => {
       const command = args.trim();
@@ -263,6 +264,10 @@ export default function treeLabeler(pi: ExtensionAPI) {
         notify(ctx, `Discarded pending run ${pending.id.slice(0, 8)}.`);
         return;
       }
+      if (command === "config" || command === "config global" || command === "config project") {
+        await showConfig(ctx, command === "config global" ? "global" : command === "config project" ? "project" : undefined);
+        return;
+      }
       if (command === "history") {
         const history = formatHistory(await loadRuns(ctx.sessionManager.getSessionId()));
         if (ctx.mode === "tui") await ctx.ui.input("Tree-label history", history);
@@ -276,7 +281,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
         notify(ctx, `Tree labeler: model=${settings.model}, exposure=${settings.exposure}, apply=${settings.applyMode}, owned=${owned}, manual-clears=${ownership.manuallyClearedTargets.size}.`);
         return;
       }
-      notify(ctx, "Usage: /tree-labels [run [--apply] | review | apply-pending | discard | status | history]", "warning");
+      notify(ctx, "Usage: /tree-labels [run [--apply] | review | apply-pending | discard | config [global|project] | status | history]", "warning");
     },
   });
 }
