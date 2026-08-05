@@ -2,16 +2,22 @@
 
 LLM-curated navigation labels for the [Pi coding agent](https://pi.dev). It analyzes the real session tree and proposes sparse labels for branch roots, decisions, checkpoints, outcomes, and useful endpoints.
 
-## Install locally
+## Install
 
 ```bash
-pi install C:/Users/ADMIN/pi-tree-labeler
+pi install npm:pi-tree-labeler
 ```
 
 Or try it for one run:
 
 ```bash
-pi -e C:/Users/ADMIN/pi-tree-labeler
+pi -e npm:pi-tree-labeler
+```
+
+For local development:
+
+```bash
+pi -e /path/to/pi-tree-labeler
 ```
 
 ## Commands

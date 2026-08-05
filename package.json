@@ -4,16 +4,29 @@
   "description": "LLM-curated navigation labels for Pi session trees",
   "type": "module",
   "license": "MIT",
-  "keywords": ["pi-package", "pi", "session-tree", "labels"],
+  "author": "0x-rya",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0x-rya/pi-tree-labeler.git"
+  },
+  "homepage": "https://github.com/0x-rya/pi-tree-labeler#readme",
+  "bugs": {
+    "url": "https://github.com/0x-rya/pi-tree-labeler/issues"
+  },
+  "keywords": ["pi-package", "pi", "session-tree", "labels", "llm"],
   "engines": { "node": ">=24" },
-  "files": ["extensions", "README.md"],
+  "files": ["extensions", "README.md", "LICENSE", "CHANGELOG.md"],
+  "publishConfig": {
+    "access": "public"
+  },
   "pi": {
     "extensions": ["./extensions/pi-tree-labeler.ts"]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": ">=0.83.0",
