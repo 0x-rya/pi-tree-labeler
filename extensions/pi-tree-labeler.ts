@@ -7,13 +7,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 type LabelEntry = Extract<SessionEntry, { type: "label" }>;
-import { showConfig } from "./tree-labeler/config.ts";
+import { offerLimitIncrease, showConfig } from "./tree-labeler/config.ts";
+import { applyModelAwareLimits } from "./tree-labeler/limits.ts";
 import { generateProposals, LabelGenerationError, LabelingAbortedError } from "./tree-labeler/model.ts";
 import { APPLY_ENTRY_TYPE, reconstructOwnership } from "./tree-labeler/ownership.ts";
 import { reviewProposals } from "./tree-labeler/review.ts";
 import { buildSemanticTree, serializeTree } from "./tree-labeler/semantic-tree.ts";
 import { syncSessionName } from "./tree-labeler/session-name.ts";
-import { loadSettings } from "./tree-labeler/settings.ts";
+import { loadSettings, settingSource } from "./tree-labeler/settings.ts";
 import { latestPendingRun, loadRuns, saveRun } from "./tree-labeler/store.ts";
 import { showStatusPanel } from "./tree-labeler/status-ui.ts";
 import type { ApplyLedger, LabelProposal, LabelRun, ProposalConflict, SemanticNode, TreeLabelerSettings } from "./tree-labeler/types.ts";
@@ -112,6 +113,14 @@ interface ErrorGuidance {
   code: string;
   rootCause: string;
   guidance: string[];
+}
+
+function limitHitFromError(error: unknown): "maxInputChars" | "outputTokens" | "timeoutMs" | undefined {
+  if (error instanceof LabelGenerationError && error.details.code === "generation-timeout") return "timeoutMs";
+  if (error instanceof LabelGenerationError && error.details.code === "output-truncated") return "outputTokens";
+  const message = error instanceof Error ? error.message : String(error);
+  if (/maxInputChars|skeleton exceeds|context.{0,20}(?:length|window|overflow)|input.{0,20}too (?:large|long)/i.test(message)) return "maxInputChars";
+  return undefined;
 }
 
 function classifyRunError(error: unknown): ErrorGuidance {
@@ -275,9 +284,12 @@ export default function treeLabeler(pi: ExtensionAPI) {
     updateStatus(ctx);
     let succeeded = false;
     let failedRunContext: FailedRunContext | undefined;
+    let effectiveRunSettings: TreeLabelerSettings | undefined;
     const work = (async () => {
       if ("waitForIdle" in ctx) await (ctx as ExtensionCommandContext).waitForIdle();
-      const settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+      const configuredSettings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+      const settings = applyModelAwareLimits(ctx, configuredSettings).settings;
+      effectiveRunSettings = settings;
       if (!settings.enabled) throw new Error("treeLabeler.enabled is false.");
       const inputSessionId = ctx.sessionManager.getSessionId();
       const inputLeafId = ctx.sessionManager.getLeafId();
@@ -333,6 +345,9 @@ export default function treeLabeler(pi: ExtensionAPI) {
       };
       if (!current.safe.length) runRecord.status = "discarded";
       await saveRun(runRecord);
+      if (generated.limitsHit.length) {
+        await offerLimitIncrease(ctx as ExtensionCommandContext, settings, generated.limitsHit);
+      }
       if (generated.warnings.length) {
         notify(ctx, `Tree labeling kept ${current.safe.length} valid proposal${current.safe.length === 1 ? "" : "s"} but found malformed output. ${generated.warnings.join(" ")}`, "warning");
       }
@@ -345,6 +360,10 @@ export default function treeLabeler(pi: ExtensionAPI) {
       }
 
       if (forceApply || settings.applyMode === "auto") {
+        if (!forceApply) {
+          const source = settingSource(ctx.cwd, ctx.isProjectTrusted(), "applyMode");
+          notify(ctx, `Auto-applying because apply mode is “auto” in ${source} settings. Change ${source === "project" ? "/tree-labels config project" : "/tree-labels config global"} to require review.`, "warning");
+        }
         await applyLabels(pi, ctx, runRecord, current.safe);
         lastOutcome = `applied ${runRecord.applied?.length ?? 0} labels`;
         return;
@@ -382,6 +401,10 @@ export default function treeLabeler(pi: ExtensionAPI) {
       }
       const fix = classification.guidance[0] ? ` Fix: ${classification.guidance[0]}` : "";
       notify(ctx, `Tree labeling failed: ${classification.rootCause} (${message})${fix}${logSuffix}`, "error");
+      const limitHit = limitHitFromError(error);
+      if (limitHit && effectiveRunSettings) {
+        await offerLimitIncrease(ctx as ExtensionCommandContext, effectiveRunSettings, [limitHit]);
+      }
     }).finally(async () => {
       const isCurrentRun = activeRunController === runController;
       if (isCurrentRun) {
@@ -528,7 +551,7 @@ export default function treeLabeler(pi: ExtensionAPI) {
           `Event triggers: ${triggers.length ? triggers.join(", ") : "none"}`,
           `Pending proposals: ${pendingProposals}`,
           `Last outcome: ${lastOutcome}`,
-          `Model: ${state.settings.model} · apply mode: ${state.settings.applyMode} · exposure: ${state.settings.exposure}`,
+          `Model: ${state.settings.model} · apply mode: ${state.settings.applyMode} (${settingSource(ctx.cwd, ctx.isProjectTrusted(), "applyMode")}) · exposure: ${state.settings.exposure} · limits: ${state.settings.autoLimits ? "auto" : "custom"}`,
           `Owned labels: ${owned} · protected manual clears: ${ownership.manuallyClearedTargets.size}`,
         ]);
         return;

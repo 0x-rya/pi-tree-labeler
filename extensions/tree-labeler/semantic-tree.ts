@@ -56,11 +56,12 @@ export function buildSemanticTree(
     const nextParent = description ? treeNode.entry.id : semanticParentId;
     const nextDepth = description ? depth + 1 : depth;
     if (description) {
+      const fullExcerpt = redact(normalize(description.text));
       nodes.push({
         id: treeNode.entry.id,
         parentId: semanticParentId,
         role: description.role,
-        excerpt: redact(normalize(description.text)).slice(0, settings.excerptChars),
+        excerpt: fullExcerpt.slice(0, settings.excerptChars),
         existingLabel: treeNode.label,
         ownership: classifyOwnership(treeNode.entry.id, ownership),
         active: activeIds.has(treeNode.entry.id),
@@ -69,6 +70,7 @@ export function buildSemanticTree(
         branchRoot: false,
         branchPoint: false,
         leaf: false,
+        excerptTruncated: fullExcerpt.length > settings.excerptChars,
       });
     }
     for (let index = treeNode.children.length - 1; index >= 0; index--) {
@@ -105,8 +107,11 @@ function flags(node: SemanticNode): string {
 
 export function serializeTree(nodes: SemanticNode[], settings: TreeLabelerSettings): SerializedTree {
   let pool = settings.exposure === "branch" ? nodes.filter((node) => node.active) : nodes;
+  const limitsHit = new Set<SerializedTree["limitsHit"][number]>();
+  if (pool.some((node) => node.excerptTruncated)) limitsHit.add("excerptChars");
   const order = new Map(nodes.map((node, index) => [node.id, index]));
   if (pool.length > settings.maxNodes) {
+    limitsHit.add("maxNodes");
     const keep = new Set([...pool]
       .sort((a, b) => priority(b) - priority(a) || (order.get(b.id)! - order.get(a.id)!))
       .slice(0, settings.maxNodes)
@@ -140,9 +145,13 @@ export function serializeTree(nodes: SemanticNode[], settings: TreeLabelerSettin
   let remaining = settings.maxInputChars - fixedLength;
   const excerpts = new Map<string, string>();
   for (const node of [...pool].sort((a, b) => priority(b) - priority(a))) {
-    if (remaining <= 2) break;
     const wanted = richExcerpt(node) ? node.excerpt : node.excerpt.slice(0, Math.min(100, settings.excerptChars));
+    if (remaining <= 2) {
+      if (wanted) limitsHit.add("maxInputChars");
+      continue;
+    }
     const clipped = wanted.slice(0, Math.max(0, remaining - 2));
+    if (clipped.length < wanted.length) limitsHit.add("maxInputChars");
     if (clipped) {
       const encoded = JSON.stringify(clipped);
       excerpts.set(node.id, encoded);
@@ -151,5 +160,5 @@ export function serializeTree(nodes: SemanticNode[], settings: TreeLabelerSettin
   }
   const lines = [...header, ...pool.map((node, index) => `${baseLines[index]}${excerpts.get(node.id) ?? JSON.stringify("")}`), "</tree>"];
   const text = lines.join("\n");
-  return { text, exposedIds, nodeCount: pool.length, omittedCount: nodes.length - pool.length };
+  return { text, exposedIds, nodeCount: pool.length, omittedCount: nodes.length - pool.length, limitsHit: [...limitsHit] };
 }

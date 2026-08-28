@@ -1,6 +1,6 @@
 {
   "name": "pi-tree-labeler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "LLM-curated navigation labels for Pi session trees",
   "type": "module",
   "license": "MIT",
@@ -13,14 +13,33 @@
   "bugs": {
     "url": "https://github.com/0x-rya/pi-tree-labeler/issues"
   },
-  "keywords": ["pi-package", "pi", "session-tree", "labels", "llm"],
-  "engines": { "node": ">=24" },
-  "files": ["extensions", "README.md", "LICENSE", "CHANGELOG.md"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "pi",
+    "session-tree",
+    "tree-labeling",
+    "navigation",
+    "labels",
+    "llm"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "extensions",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "publishConfig": {
     "access": "public"
   },
   "pi": {
-    "extensions": ["./extensions/pi-tree-labeler.ts"]
+    "extensions": [
+      "./extensions/pi-tree-labeler.ts"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -29,11 +48,11 @@
     "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": ">=0.83.0",
-    "@earendil-works/pi-ai": ">=0.83.0",
-    "@earendil-works/pi-coding-agent": ">=0.83.0",
-    "@earendil-works/pi-tui": ">=0.83.0",
-    "typebox": ">=1.1.0"
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "^0.83.0",

@@ -56,6 +56,16 @@ describe("semantic tree", () => {
     expect(balanced.length).toBeGreaterThan(neighborhood.length + 150);
   });
 
+  it("reports node, excerpt, and input limits when serialization clips data", () => {
+    let root = user("n11", "n10", "x".repeat(500));
+    for (let i = 10; i >= 0; i--) root = user(`n${i}`, i ? `n${i - 1}` : null, "x".repeat(500), [root]);
+    const settings = { ...loadSettings(process.cwd(), false), autoLimits: false, maxNodes: 10, excerptChars: 80, maxInputChars: 8000 };
+    const nodes = buildSemanticTree([root], new Set(), reconstructOwnership([]), settings);
+    const serialized = serializeTree(nodes, settings);
+    expect(serialized.limitsHit).toContain("maxNodes");
+    expect(serialized.limitsHit).toContain("excerptChars");
+  });
+
   it("keeps proposals valid across bookkeeping and unrelated tree growth", () => {
     const settings = loadSettings(process.cwd(), false);
     const before = buildSemanticTree([user("root", null, "start")], new Set(["root"]), reconstructOwnership([]), settings);

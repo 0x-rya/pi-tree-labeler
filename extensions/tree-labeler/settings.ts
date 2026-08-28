@@ -27,6 +27,8 @@ const DEFAULTS: TreeLabelerSettings = {
     fallbackToMessage: true,
     maxChars: 80,
   },
+  autoLimits: true,
+  offerLimitIncreases: true,
   maxNodes: 400,
   excerptChars: 420,
   maxInputChars: 48_000,
@@ -92,16 +94,29 @@ export function resolveSettings(globalRootValue: unknown, projectRootValue: unkn
       fallbackToMessage: bool(sessionNaming.fallbackToMessage, DEFAULTS.sessionNaming.fallbackToMessage),
       maxChars: integer(sessionNaming.maxChars, DEFAULTS.sessionNaming.maxChars, 20, 120),
     },
-    maxNodes: integer(raw.maxNodes, DEFAULTS.maxNodes, 20, 2000),
-    excerptChars: integer(raw.excerptChars, DEFAULTS.excerptChars, 80, 2000),
-    maxInputChars: integer(raw.maxInputChars, DEFAULTS.maxInputChars, 8000, 300000),
-    maxLabels: integer(raw.maxLabels, DEFAULTS.maxLabels, 1, 50),
-    maxLabelChars: integer(raw.maxLabelChars, DEFAULTS.maxLabelChars, 12, 120),
-    outputTokens: raw.outputTokens === null ? undefined : integer(raw.outputTokens, DEFAULTS.outputTokens!, 256, 8000),
-    timeoutMs: integer(raw.timeoutSecs, DEFAULTS.timeoutMs / 1000, 5, 300) * 1000,
+    autoLimits: bool(raw.autoLimits, DEFAULTS.autoLimits),
+    offerLimitIncreases: bool(raw.offerLimitIncreases, DEFAULTS.offerLimitIncreases),
+    maxNodes: integer(raw.maxNodes, DEFAULTS.maxNodes, 20, 10000),
+    excerptChars: integer(raw.excerptChars, DEFAULTS.excerptChars, 80, 10000),
+    maxInputChars: integer(raw.maxInputChars, DEFAULTS.maxInputChars, 8000, 3000000),
+    maxLabels: integer(raw.maxLabels, DEFAULTS.maxLabels, 1, 200),
+    maxLabelChars: integer(raw.maxLabelChars, DEFAULTS.maxLabelChars, 12, 200),
+    outputTokens: raw.outputTokens === null ? undefined : integer(raw.outputTokens, DEFAULTS.outputTokens!, 256, 64000),
+    timeoutMs: integer(raw.timeoutSecs, DEFAULTS.timeoutMs / 1000, 5, 1800) * 1000,
     includeToolNames: bool(raw.includeToolNames, DEFAULTS.includeToolNames),
     persistPayloads: bool(raw.persistPayloads, DEFAULTS.persistPayloads),
   };
+}
+
+export type TreeLabelerSettingSource = "project" | "global" | "default";
+
+export function settingSource(cwd: string, projectTrusted: boolean, key: string): TreeLabelerSettingSource {
+  const manager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted });
+  const project = object(object(manager.getProjectSettings()).treeLabeler);
+  const global = object(object(manager.getGlobalSettings()).treeLabeler);
+  if (projectTrusted && Object.prototype.hasOwnProperty.call(project, key)) return "project";
+  if (Object.prototype.hasOwnProperty.call(global, key)) return "global";
+  return "default";
 }
 
 export function loadSettings(cwd: string, projectTrusted: boolean): TreeLabelerSettings {

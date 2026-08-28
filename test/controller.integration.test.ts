@@ -14,6 +14,8 @@ const mocked = vi.hoisted(() => ({
   generate: vi.fn(),
   saved: [] as LabelRun[],
   settings: undefined as TreeLabelerSettings | undefined,
+  review: vi.fn(),
+  offerLimitIncrease: vi.fn(),
 }));
 
 vi.mock("../extensions/tree-labeler/model.ts", async (importOriginal) => {
@@ -35,12 +37,12 @@ vi.mock("../extensions/tree-labeler/store.ts", () => ({
   latestPendingRun: vi.fn(async () => [...mocked.saved].reverse().find((run) => run.status === "proposed")),
 }));
 vi.mock("../extensions/tree-labeler/session-name.ts", () => ({ syncSessionName: vi.fn() }));
-vi.mock("../extensions/tree-labeler/review.ts", () => ({ reviewProposals: vi.fn(async () => undefined) }));
-vi.mock("../extensions/tree-labeler/config.ts", () => ({ showConfig: vi.fn() }));
+vi.mock("../extensions/tree-labeler/review.ts", () => ({ reviewProposals: mocked.review }));
+vi.mock("../extensions/tree-labeler/config.ts", () => ({ showConfig: vi.fn(), offerLimitIncrease: mocked.offerLimitIncrease }));
 vi.mock("../extensions/tree-labeler/status-ui.ts", () => ({ showStatusPanel: vi.fn() }));
 
 import installTreeLabeler from "../extensions/pi-tree-labeler.ts";
-import { LabelingAbortedError } from "../extensions/tree-labeler/model.ts";
+import { LabelGenerationError, LabelingAbortedError } from "../extensions/tree-labeler/model.ts";
 
 const at = new Date(0).toISOString();
 
@@ -60,6 +62,8 @@ function defaultSettings(): TreeLabelerSettings {
       onCompaction: true,
     },
     sessionNaming: { enabled: false, fallbackToMessage: false, maxChars: 80 },
+    autoLimits: false,
+    offerLimitIncreases: true,
     maxNodes: 400,
     excerptChars: 420,
     maxInputChars: 48_000,
@@ -73,7 +77,7 @@ function defaultSettings(): TreeLabelerSettings {
 }
 
 function generated(proposals: GenerateResult["proposals"] = []): GenerateResult {
-  return { proposals, warnings: [], model: "test/model", prompt: "prompt", raw: { labels: proposals } };
+  return { proposals, warnings: [], limitsHit: [], model: "test/model", prompt: "prompt", raw: { labels: proposals } };
 }
 
 function deferred<T>() {
@@ -210,6 +214,10 @@ beforeEach(() => {
   mocked.settings = defaultSettings();
   mocked.generate.mockReset();
   mocked.generate.mockResolvedValue(generated());
+  mocked.review.mockReset();
+  mocked.review.mockResolvedValue(undefined);
+  mocked.offerLimitIncrease.mockReset();
+  mocked.offerLimitIncrease.mockResolvedValue(undefined);
 });
 
 describe("Pi lifecycle controller integration", () => {
@@ -299,6 +307,60 @@ describe("Pi lifecycle controller integration", () => {
     expect(mocked.saved).toHaveLength(1);
     expect(mocked.saved[0].status).toBe("failed");
     expect(mocked.saved[0].proposals).toEqual([]);
+  });
+
+  it("offers a timeout increase after an automatic run times out", async () => {
+    mocked.generate.mockRejectedValue(new LabelGenerationError("timed out", {
+      stage: "provider-request",
+      code: "generation-timeout",
+      rootCause: "The request timed out.",
+      guidance: ["Increase timeout."],
+      model: "test/model",
+      prompt: "prompt",
+    }));
+    const pi = new FakePi();
+    installTreeLabeler(pi.api());
+    await pi.emit("session_start");
+    pi.addUser("turn two");
+    pi.addUser("turn three");
+
+    await pi.emit("agent_settled");
+    await vi.waitFor(() => expect(mocked.offerLimitIncrease).toHaveBeenCalled());
+
+    expect(mocked.offerLimitIncrease.mock.calls[0][2]).toEqual(["timeoutMs"]);
+  });
+
+  it("never applies review-mode proposals without explicit review approval", async () => {
+    mocked.settings = { ...defaultSettings(), applyMode: "review" };
+    const pi = new FakePi();
+    const rootId = pi.entries[0].id;
+    mocked.generate.mockResolvedValue(generated([{ entryId: rootId, label: "Needs approval", kind: "checkpoint" }]));
+    installTreeLabeler(pi.api());
+    await pi.emit("session_start");
+
+    await pi.commands.get("tree-labels")!.handler("run", pi.context());
+
+    expect(mocked.review).toHaveBeenCalledOnce();
+    expect(pi.setLabelCalls).toEqual([]);
+    expect(mocked.saved[0]).toMatchObject({ status: "proposed", settings: { applyMode: "review" } });
+  });
+
+  it("applies only the proposals explicitly approved in review mode", async () => {
+    mocked.settings = { ...defaultSettings(), applyMode: "review" };
+    const pi = new FakePi();
+    const rootId = pi.entries[0].id;
+    const proposals = [
+      { entryId: rootId, label: "Approved", kind: "checkpoint" as const },
+      { entryId: pi.addUser("second"), label: "Rejected", kind: "endpoint" as const },
+    ];
+    mocked.generate.mockResolvedValue(generated(proposals));
+    mocked.review.mockResolvedValue([proposals[0]]);
+    installTreeLabeler(pi.api());
+    await pi.emit("session_start");
+
+    await pi.commands.get("tree-labels")!.handler("run", pi.context());
+
+    expect(pi.setLabelCalls).toEqual([{ id: rootId, label: "Approved" }]);
   });
 
   it("turns a manual label added during generation into a conflict", async () => {

@@ -24,6 +24,8 @@ export interface TreeLabelerSettings {
     fallbackToMessage: boolean;
     maxChars: number;
   };
+  autoLimits: boolean;
+  offerLimitIncreases: boolean;
   maxNodes: number;
   excerptChars: number;
   maxInputChars: number;
@@ -48,13 +50,17 @@ export interface SemanticNode {
   branchRoot: boolean;
   branchPoint: boolean;
   leaf: boolean;
+  excerptTruncated: boolean;
 }
+
+export type LimitKey = "maxNodes" | "excerptChars" | "maxInputChars" | "maxLabels" | "maxLabelChars" | "outputTokens" | "timeoutMs";
 
 export interface SerializedTree {
   text: string;
   exposedIds: Set<string>;
   nodeCount: number;
   omittedCount: number;
+  limitsHit: LimitKey[];
 }
 
 export interface LabelProposal {

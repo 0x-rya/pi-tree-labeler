@@ -64,7 +64,7 @@ describe("submit_tree_labels schema", () => {
       },
     } as unknown as ExtensionContext;
     const settings = { ...loadSettings(process.cwd(), false), model: "current", outputTokens: 1400, maxLabels: 12 };
-    const result = await generateProposals(ctx, { text: "tree", exposedIds: new Set(["good", "tail"]), nodeCount: 2, omittedCount: 0 }, settings);
+    const result = await generateProposals(ctx, { text: "tree", exposedIds: new Set(["good", "tail"]), nodeCount: 2, omittedCount: 0, limitsHit: [] }, settings);
     expect(result.proposals).toHaveLength(1);
     expect(result.warnings.join(" ")).toContain("Provider default — no extension cap");
   });
@@ -110,6 +110,15 @@ describe("submit_tree_labels schema", () => {
     const result = await generateProposals(fakeContext(async () => response), fakeTree(), fakeSettings());
     expect(result.proposals).toEqual([{ entryId: "tail", label: "Recovered", kind: "checkpoint" }]);
     expect(result.warnings).toEqual([]);
+  });
+
+  it("reports output-side limits reached by model responses", async () => {
+    const response = toolResponse({ labels: [
+      { entryId: "good", label: "A label longer than ten", kind: "checkpoint" },
+      { entryId: "tail", label: "Another", kind: "endpoint" },
+    ] });
+    const result = await generateProposals(fakeContext(async () => response), fakeTree(), fakeSettings({ maxLabels: 2, maxLabelChars: 10 }));
+    expect(result.limitsHit).toEqual(expect.arrayContaining(["maxLabels", "maxLabelChars"]));
   });
 
   it("classifies uncapped malformed output as invalid rather than truncated", async () => {
@@ -169,7 +178,7 @@ describe("submit_tree_labels schema", () => {
 });
 
 function fakeTree() {
-  return { text: "tree", exposedIds: new Set(["good", "tail"]), nodeCount: 2, omittedCount: 0 };
+  return { text: "tree", exposedIds: new Set(["good", "tail"]), nodeCount: 2, omittedCount: 0, limitsHit: [] };
 }
 
 function fakeSettings(overrides: Record<string, unknown> = {}) {

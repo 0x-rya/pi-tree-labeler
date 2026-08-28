@@ -2,7 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { StringEnum, type Api, type AssistantMessage, type Message, type Model, type ToolCall, type UserMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { LABEL_KINDS, type LabelProposal, type SerializedTree, type TreeLabelerSettings } from "./types.ts";
+import { LABEL_KINDS, type LabelProposal, type LimitKey, type SerializedTree, type TreeLabelerSettings } from "./types.ts";
 
 export const SubmitSchema = Type.Object({
   labels: Type.Array(Type.Object({
@@ -14,7 +14,7 @@ export const SubmitSchema = Type.Object({
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
-function resolveModel(ctx: ExtensionContext, reference: string): Model<Api> {
+export function resolveModel(ctx: ExtensionContext, reference: string): Model<Api> {
   if (reference === "current") {
     if (!ctx.model) throw new Error("No current model is selected.");
     return ctx.model;
@@ -65,6 +65,7 @@ export function outputTokenOption(outputTokens: number | undefined): { maxTokens
 export interface GenerateResult {
   proposals: LabelProposal[];
   warnings: string[];
+  limitsHit: LimitKey[];
   model: string;
   prompt: string;
   raw: unknown;
@@ -191,9 +192,11 @@ export async function generateProposals(
   }).result();
   let stage = "provider-request";
   let capturedRaw: unknown;
+  const limitsHit = new Set<LimitKey>(tree.limitsHit);
 
   try {
     let response = await invoke([message]);
+    if (response.stopReason === "length") limitsHit.add("outputTokens");
     capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
     if (response.stopReason === "error" || response.stopReason === "aborted") {
       if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);
@@ -211,6 +214,7 @@ export async function generateProposals(
       };
       stage = "structured-output-retry";
       response = await invoke([message, response, correction]);
+      if (response.stopReason === "length") limitsHit.add("outputTokens");
       capturedRaw = { stopReason: response.stopReason, content: response.content, errorMessage: response.errorMessage };
       if (response.stopReason === "error" || response.stopReason === "aborted") {
         if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);
@@ -221,6 +225,17 @@ export async function generateProposals(
       extracted = extractRawOutput(response);
     }
     if (!extracted.raw) {
+      if (limitsHit.has("outputTokens")) {
+        throw new LabelGenerationError("The label model exhausted its output budget before returning structured labels.", {
+          stage,
+          code: "output-truncated",
+          rootCause: `The response reached outputTokens=${settings.outputTokens ?? "provider default"} before a complete label submission.`,
+          guidance: ["Increase Output tokens for this model, lower Thinking, or enable Auto limits in /tree-labels config, then retry."],
+          model: `${model.provider}/${model.id}`,
+          prompt,
+          outputShape: describeOutputShape(capturedRaw),
+        });
+      }
       throw new Error("The label model did not call submit_tree_labels or return valid JSON after one retry.");
     }
     const raw = extracted.raw;
@@ -231,6 +246,7 @@ export async function generateProposals(
     const seen = new Set<string>();
     const proposals: LabelProposal[] = [];
     const warnings: string[] = [];
+    if (raw.labels.length >= settings.maxLabels) limitsHit.add("maxLabels");
     const candidates = raw.labels.slice(0, settings.maxLabels);
     let incompleteTail = false;
     for (let index = 0; index < candidates.length; index++) {
@@ -259,6 +275,7 @@ export async function generateProposals(
           incomplete = value.kind === undefined;
         }
         else {
+          if (normalizeText(value.label).length > settings.maxLabelChars) limitsHit.add("maxLabelChars");
           const label = normalizeLabel(value.label, settings.maxLabelChars);
           seen.add(entryId);
           proposals.push({
@@ -277,6 +294,7 @@ export async function generateProposals(
     }
 
     if (warnings.length && incompleteTail && settings.outputTokens !== undefined) {
+      limitsHit.add("outputTokens");
       warnings.push(`The final proposal appears truncated by outputTokens=${settings.outputTokens}. Set Output tokens to “Provider default — no extension cap”, reduce Max labels, or lower Thinking in /tree-labels config.`);
     } else if (warnings.length) {
       warnings.push("The model did not fully follow the structured-output contract. If this repeats with an uncapped output budget, try another model and report the failed run ID as an extension compatibility issue.");
@@ -298,7 +316,7 @@ export async function generateProposals(
         outputShape: describeOutputShape(raw),
       });
     }
-    return { proposals, warnings, model: `${model.provider}/${model.id}`, prompt, raw };
+    return { proposals, warnings, limitsHit: [...limitsHit], model: `${model.provider}/${model.id}`, prompt, raw };
   } catch (error) {
     if (error instanceof LabelingAbortedError || error instanceof LabelGenerationError) throw error;
     if (externalSignal?.aborted) throw new LabelingAbortedError(cancelledMessage);

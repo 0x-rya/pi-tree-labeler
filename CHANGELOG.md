@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+- Organize `/tree-labels config` into focused category submenus
+- Highlight changed summary values, dirty categories, and the Save action until settings are written
+- Show effective apply mode per scope, warn below global config when project settings override it, and report the source before automatic application
+- Add regression coverage that review mode applies only explicitly approved proposals
+- Make every config option list scroll through a bounded TUI viewport
+- Add a regression test for selecting settings initially outside the visible viewport
+- Expand npm search keywords and align bundled Pi peer ranges with package guidance
+- Add model-aware automatic limits based on Pi's live model context/output metadata and show per-model availability/capacity in config
+- Detect reached limits—including timeout—and offer per-limit project/global increases after manual or automatic runs, with a settings toggle
+- Give automatic limits a 300-second timeout floor while respecting larger configured timeouts
+- Split review into fresh-label and replacement sections and show current → proposed labels
+
 ## 0.1.0
 
 Initial public release.

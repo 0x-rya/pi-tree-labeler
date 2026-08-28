@@ -4,6 +4,8 @@ LLM-curated navigation labels for the [Pi coding agent](https://pi.dev). It anal
 
 ## Install
 
+[View pi-tree-labeler in the Pi package catalog](https://pi.dev/packages/pi-tree-labeler).
+
 ```bash
 pi install npm:pi-tree-labeler
 ```
@@ -36,9 +38,9 @@ pi -e /path/to/pi-tree-labeler
 /tree-labels history      Show recent runs
 ```
 
-The default review UI uses **Up/Down**, **Space** to toggle proposals, **Enter** to apply, and **Escape** to leave the proposal pending.
+The default review UI uses **Up/Down**, **Space** to toggle proposals, **Enter** to apply, and **Escape** to leave the proposal pending. It separates **Fresh labels** from **Replacements**; replacements show `"current label" → "proposed label"` before you approve them.
 
-`/tree-labels config` provides an interactive editor for every setting below. Its model picker lists Pi's currently authenticated models plus `current`, which follows Pi's active model. Choose global or trusted project scope; `/tree-labels config global` and `/tree-labels config project` skip the scope prompt.
+`/tree-labels config` provides an interactive editor for every setting below. Settings are organized into **General**, **Model and capacity**, **Tree input**, **Label policy**, **Automation**, **Session naming**, and **Privacy and diagnostics** submenus. Unsaved summary values are highlighted in the warning color, dirty categories are marked `unsaved`, and the Save action remains highlighted until changes are written. All option lists use a bounded, scrollable viewport; use **Up/Down** to reach options beyond the visible page. Its model picker lists Pi's currently authenticated models plus `current`, which follows Pi's active model. The scope picker shows the effective apply mode for each scope and explicitly marks project settings as overrides. When global settings are open from a trusted directory with project overrides, a warning-colored line directly below the heading shows `⚠ Project Setting Found, They Will Override This!`. Choose global or trusted project scope; `/tree-labels config global` and `/tree-labels config project` skip the scope prompt.
 
 ## Configuration
 
@@ -65,6 +67,8 @@ Add `treeLabeler` to `~/.pi/agent/settings.json`, or to trusted project `.pi/set
     },
     "exposure": "balanced",
     "prompt": "Prefer labels that help me resume abandoned implementation paths.",
+    "autoLimits": true,
+    "offerLimitIncreases": true,
     "maxLabels": 12,
     "maxLabelChars": 48,
     "maxNodes": 400,
@@ -90,12 +94,20 @@ All modes omit raw tool results, thinking blocks, images, and hidden custom mess
 ### Apply modes
 
 - `review` — show a checklist after generation (default).
-- `auto` — apply safe proposals immediately when a run is requested.
+- `auto` — apply safe proposals immediately when a run is requested. Before applying, the extension warns whether this value came from project or global settings.
 - `manual` — save proposals for `/tree-labels review`.
+
+### Model-aware limits
+
+`"autoLimits": true` (default) derives input and output budgets from Pi's live `contextWindow` and `maxTokens` metadata for the selected model. It therefore works across Anthropic, OpenAI, Google, xAI, DeepSeek, Qwen, Mistral, local/open-source catalogues, and future models without a hard-coded model allowlist. The Model and capacity submenu shows whether metadata is available and displays the selected model's context/output capacities; the category summary shows `auto limits ✓` or `auto limits unavailable`. Turn it off to use the individual `Max …` values.
+
+Automatic limits cover maximum nodes, excerpt characters, input characters (derived from the model context-token budget), output tokens, labels per run, label characters, and a 300-second minimum request timeout. There is no separate input-token setting or general output-character setting: input tokens are represented by the context-derived character budget, and output characters are bounded per label. Larger configured timeouts remain effective while automatic limits are on.
+
+When a limit is reached, `"offerLimitIncreases": true` offers to raise that specific limit in either trusted project or global settings, including after automatic runs. The prompt itself can be disabled from the settings menu or directly from a limit warning.
 
 ### Output token budget
 
-Set `"outputTokens": null` to omit `maxTokens` from the labeling request and use the provider/model default. The config wizard calls this **Provider default — no extension cap**. Set an integer from 256–8000 to enforce an extension-level cap.
+Set `"outputTokens": null` to omit `maxTokens` from the labeling request and use the provider/model default. The config wizard calls this **Provider default — no extension cap**. Set an integer from 256–64000 to enforce an extension-level cap. This value is ignored while model-aware automatic limits are enabled.
 
 ### Actionable errors and partial output
 
