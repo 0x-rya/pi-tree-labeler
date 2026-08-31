@@ -31,8 +31,7 @@
     "extensions",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md",
-    "media"
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"
@@ -41,8 +40,8 @@
     "extensions": [
       "./extensions/pi-tree-labeler.ts"
     ],
-    "video": "https://unpkg.com/pi-tree-labeler@latest/media/demo.mp4",
-    "image": "https://unpkg.com/pi-tree-labeler@latest/media/preview.png"
+    "video": "https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/demo.mp4",
+    "image": "https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/preview.png"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
