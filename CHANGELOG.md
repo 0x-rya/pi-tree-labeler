@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Add an actual Pi TUI screen recording of label generation, proposal review, application, and tree navigation
+- Add a frame from that recording as the package-gallery preview
+- Publish gallery video/image metadata and bundle both assets with the npm package
+
 ## 0.1.1
 
 - Organize `/tree-labels config` into focused category submenus
