@@ -1,6 +1,6 @@
 {
   "name": "pi-tree-labeler",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "LLM-curated navigation labels for Pi session trees",
   "type": "module",
   "license": "MIT",
@@ -39,7 +39,9 @@
   "pi": {
     "extensions": [
       "./extensions/pi-tree-labeler.ts"
-    ]
+    ],
+    "video": "https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/demo.mp4",
+    "image": "https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/preview.png"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

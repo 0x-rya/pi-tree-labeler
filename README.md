@@ -2,6 +2,10 @@
 
 LLM-curated navigation labels for the [Pi coding agent](https://pi.dev). It analyzes the real session tree and proposes sparse labels for branch roots, decisions, checkpoints, outcomes, and useful endpoints.
 
+[![pi-tree-labeler terminal demo](https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/preview.png)](https://raw.githubusercontent.com/0x-rya/pi-tree-labeler/main/media/demo.mp4)
+
+*Watch the 18-second terminal walkthrough: label generation → safe review → navigable tree → automatic session naming.*
+
 ## Install
 
 [View pi-tree-labeler in the Pi package catalog](https://pi.dev/packages/pi-tree-labeler).
