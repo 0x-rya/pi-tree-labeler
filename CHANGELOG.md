@@ -1,11 +1,5 @@
 # Changelog
 
-## 0.1.2
-
-- Add a polished 18-second terminal demo and static gallery preview
-- Publish Pi package-gallery video and image metadata
-- Feature the walkthrough in the README
-
 ## 0.1.1
 
 - Organize `/tree-labels config` into focused category submenus
